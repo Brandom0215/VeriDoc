@@ -6,7 +6,8 @@ namespace Veridoc.API.Validators;
 
 /// <summary>
 /// Validador de reglas de negocio para el tipo documental Cédula de Identidad (<c>cedula_identidad</c>).
-/// Evalúa obligatoriedad, formato panameño de cédula, mayoría de edad, coherencia cronológica y vigencia.
+/// Evalúa normalización previa, obligatoriedad (soportando <c>nombreCompleto</c> o <c>nombres</c>/<c>apellidos</c>),
+/// formato panameño de cédula, mayoría de edad, coherencia cronológica y vigencia.
 /// </summary>
 public partial class CedulaIdentidadValidator : IDocumentValidator
 {
@@ -36,13 +37,13 @@ public partial class CedulaIdentidadValidator : IDocumentValidator
         {
             Code = "REQUIRED_FIELD",
             Name = "Campos obligatorios de cédula",
-            Description = "Todos los campos (numeroCedula, nombreCompleto, fechaNacimiento, fechaExpedicion, fechaExpiracion, nacionalidad) son obligatorios."
+            Description = "Todos los campos (numeroCedula, nombreCompleto o nombres/apellidos, fechaNacimiento, fechaExpedicion, fechaExpiracion, nacionalidad) son obligatorios."
         },
         new RuleMetadataDto
         {
             Code = "INVALID_CEDULA_FORMAT",
-            Name = "Formato de cédula panameña",
-            Description = "El campo numeroCedula debe cumplir la nomenclatura panameña (ej. 8-888-8888, PE-12-345, E-8-123456, N-10-1234, 1-AV-12-345)."
+            Name = "Formato oficial y normalización de cédula panameña",
+            Description = "El campo numeroCedula se normaliza eliminando ceros a la izquierda y debe cumplir la nomenclatura panameña (ej. 8-888-8888, PE-12-345, E-8-123456, N-10-1234, 1-AV-12-345)."
         },
         new RuleMetadataDto
         {
@@ -67,6 +68,12 @@ public partial class CedulaIdentidadValidator : IDocumentValidator
             Code = "DOCUMENT_EXPIRED",
             Name = "Vigencia del documento",
             Description = "La cédula no debe estar vencida (fechaExpiracion debe ser mayor o igual a la fecha actual)."
+        },
+        new RuleMetadataDto
+        {
+            Code = "DUPLICATE_DOCUMENT_DETECTED",
+            Name = "Control de duplicidad de identidad (HMAC-SHA256)",
+            Description = "Detecta si la cédula normalizada ya fue registrada previamente mediante huella criptográfica HMAC-SHA256 sin almacenar PII (Ley 81 de 2019)."
         }
     };
 
@@ -110,23 +117,12 @@ public partial class CedulaIdentidadValidator : IDocumentValidator
         }
 
         // Regla 1: Extracción y verificación de campos obligatorios
-        string? numeroCedula = ExtractRequiredString(documentElement, "numeroCedula", errors);
-        string? nombreCompleto = ExtractRequiredString(documentElement, "nombreCompleto", errors);
+        string? rawNumeroCedula = ExtractRequiredString(documentElement, "numeroCedula", errors);
+        ValidateHolderName(documentElement, errors);
         string? fechaNacimientoStr = ExtractRequiredString(documentElement, "fechaNacimiento", errors);
         string? fechaExpedicionStr = ExtractRequiredString(documentElement, "fechaExpedicion", errors);
         string? fechaExpiracionStr = ExtractRequiredString(documentElement, "fechaExpiracion", errors);
         string? nacionalidad = ExtractRequiredString(documentElement, "nacionalidad", errors);
-
-        // Validación adicional de longitud mínima coherente para nombreCompleto y nacionalidad
-        if (nombreCompleto is not null && nombreCompleto.Length < 3)
-        {
-            errors.Add(new ValidationErrorDto
-            {
-                Field = "nombreCompleto",
-                Code = "INVALID_FORMAT",
-                Message = "El campo 'nombreCompleto' debe contener al menos 3 caracteres."
-            });
-        }
 
         if (nacionalidad is not null && nacionalidad.Length < 3)
         {
@@ -138,15 +134,19 @@ public partial class CedulaIdentidadValidator : IDocumentValidator
             });
         }
 
-        // Regla 2: Formato de cédula panameña
-        if (numeroCedula is not null && !CedulaPanamenaRegex().IsMatch(numeroCedula))
+        // Regla 2: Normalización previa (ceros a la izquierda) y formato de cédula panameña
+        if (rawNumeroCedula is not null)
         {
-            errors.Add(new ValidationErrorDto
+            string normalizedCedula = PanamanianCedulaNormalizer.Normalize(rawNumeroCedula);
+            if (!CedulaPanamenaRegex().IsMatch(normalizedCedula))
             {
-                Field = "numeroCedula",
-                Code = "INVALID_CEDULA_FORMAT",
-                Message = "El formato de 'numeroCedula' no es válido. Use el formato panameño (ej. 8-888-8888, PE-12-345, E-8-123456, N-10-1234)."
-            });
+                errors.Add(new ValidationErrorDto
+                {
+                    Field = "numeroCedula",
+                    Code = "INVALID_CEDULA_FORMAT",
+                    Message = "El formato de 'numeroCedula' no es válido. Use el formato panameño (ej. 8-888-8888, PE-12-345, E-8-123456, N-10-1234)."
+                });
+            }
         }
 
         // Regla 3 y 4: Fecha de nacimiento válida, no futura, coherente y mayoría de edad (>= 18 años)
@@ -279,6 +279,56 @@ public partial class CedulaIdentidadValidator : IDocumentValidator
         }
 
         return errors;
+    }
+
+    /// <summary>
+    /// Valida el nombre del titular admitiendo el campo unificado <c>nombreCompleto</c> (v1.0)
+    /// o el par separado <c>nombres</c> + <c>apellidos</c> (v2.0).
+    /// </summary>
+    private static void ValidateHolderName(JsonElement element, List<ValidationErrorDto> errors)
+    {
+        bool hasNombreCompletoProp = JsonElementHelper.TryGetPropertyIgnoreCase(element, "nombreCompleto", out _);
+        bool hasNombresProp = JsonElementHelper.TryGetPropertyIgnoreCase(element, "nombres", out _);
+        bool hasApellidosProp = JsonElementHelper.TryGetPropertyIgnoreCase(element, "apellidos", out _);
+
+        if (hasNombreCompletoProp || (!hasNombresProp && !hasApellidosProp))
+        {
+            string? nombreCompleto = ExtractRequiredString(element, "nombreCompleto", errors);
+            if (nombreCompleto is not null && nombreCompleto.Length < 3)
+            {
+                errors.Add(new ValidationErrorDto
+                {
+                    Field = "nombreCompleto",
+                    Code = "INVALID_FORMAT",
+                    Message = "El campo 'nombreCompleto' debe contener al menos 3 caracteres."
+                });
+            }
+
+            return;
+        }
+
+        string? nombres = ExtractRequiredString(element, "nombres", errors);
+        string? apellidos = ExtractRequiredString(element, "apellidos", errors);
+
+        if (nombres is not null && nombres.Length < 2)
+        {
+            errors.Add(new ValidationErrorDto
+            {
+                Field = "nombres",
+                Code = "INVALID_FORMAT",
+                Message = "El campo 'nombres' debe contener al menos 2 caracteres."
+            });
+        }
+
+        if (apellidos is not null && apellidos.Length < 2)
+        {
+            errors.Add(new ValidationErrorDto
+            {
+                Field = "apellidos",
+                Code = "INVALID_FORMAT",
+                Message = "El campo 'apellidos' debe contener al menos 2 caracteres."
+            });
+        }
     }
 
     /// <summary>

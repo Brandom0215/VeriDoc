@@ -86,7 +86,8 @@ if (!string.IsNullOrWhiteSpace(rawPostgreSqlConnection))
         options.UseNpgsql(normalizedConnection));
 }
 
-// 5. Registro de validadores de documentos y servicio orquestador de validaciones
+// 5. Registro de validadores de documentos, servicio de huellas HMAC-SHA256 y servicio orquestador de validaciones
+builder.Services.AddSingleton<IFingerprintService, FingerprintService>();
 builder.Services.AddSingleton<IDocumentValidator, CedulaIdentidadValidator>();
 builder.Services.AddSingleton<IDocumentValidator, FacturaComercialValidator>();
 builder.Services.AddScoped<IValidationService, ValidationService>();

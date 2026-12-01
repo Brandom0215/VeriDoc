@@ -2,8 +2,8 @@
 
 **Proyecto de pruebas:** `Veridoc.Tests` (xUnit v2.9.3 sobre .NET 10.0)\
 **Comando de verificación:** `dotnet test Veridoc.slnx`\
-**Estado v1.0 (Ejecutado):** **41 casos ejecutados | 41 exitosos ($100\%$ de acierto) | Tiempo total $< 1.0\text{ s}$ ($< 25\text{ ms}$ por caso).**\
-**Estado v2.0 (Planificado):** **24 nuevos casos diseñados** (casos `#42` a `#65`) cubriendo Reglas Fiscales PA, Duplicidad HMAC, Capa Forense de Archivos, QR/MRZ y nueva UI de Carga (marcados como `PENDIENTE` hasta completar cada fase).
+**Estado v1.0 + Fase 1 (Ejecutado):** **61 ejecuciones xUnit (Casos `#01` a `#51`) | 61 exitosas ($100\%$ de acierto) | Tiempo total: `157 ms`.**\
+**Estado v2.0 Fases 2–4 (Planificado):** **14 casos pendientes** (casos `#52` a `#65`) cubriendo Capa Forense de Archivos, QR/MRZ, Extracción PDF y nueva UI de Carga.
 
 ---
 
@@ -77,16 +77,16 @@
 
 | # | Caso de Prueba Planificado | Fase | Escenario / Entrada Ficticia | Resultado Esperado | Estado |
 | :-: | :--- | :-: | :--- | :--- | :-: |
-| 42 | `CedulaNormalizer_StripsLeadingZeros` | Fase 1 | `"08-0800-00123"` y `"01-AV-0012-00345"` | Se normalizan a `"8-800-123"` y `"1-AV-12-345"` antes de validar/hashear | PENDIENTE |
-| 43 | `Cedula_DuplicateDetectedDespiteLeadingZeros` | Fase 1 | Primera validación con `"8-800-123"`, segunda con `"08-0800-00123"` | Mismo `IDENTITY_HMAC`; segunda ejecución reporta `DUPLICATE_DOCUMENT_DETECTED` | PENDIENTE |
-| 44 | `Factura_ValidItbmsTenAndFifteenPercent` | Fase 1 | `subtotal: 100`, `itbms: 10`, `total: 110` y `subtotal: 100`, `itbms: 15`, `total: 115` | `IsValid = true` (tasas fiscales panameñas 10 % y 15 % aceptadas) | PENDIENTE |
-| 45 | `Factura_InvalidItbmsNonStandardRate` | Fase 1 | `subtotal: 100`, `itbms: 12`, `total: 112` (12 % inexistente en Panamá) | Error `INCONSISTENT_TAX_RATE` en `itbms` | PENDIENTE |
-| 46 | `PanamaRucDvValidator_ValidNaturalAndJuridicalRuc` | Fase 1 | RUCs ficticios con DV matemáticamente correcto (módulo 11 DGI) | `IsValid = true` | PENDIENTE |
-| 47 | `PanamaRucDvValidator_InvalidCheckDigit` | Fase 1 | RUC con estructura válida pero `dv` alterado | Error `INVALID_RUC_DV` en `rucEmisor` / `dv` | PENDIENTE |
-| 48 | `Factura_ValidCufeAndOfficialDgiQrUrl` | Fase 1 | `cufe` válido de 66 caracteres (`FE...`) + URL `https://dgi-fep.mef.gob.pa/...` | `IsValid = true` | PENDIENTE |
-| 49 | `Factura_SuspiciousNonOfficialQrDomain` | Fase 1 | `qrUrl: "https://factura-falsa.example.com/?chFE=..."` | Error `INVALID_DGI_QR_DOMAIN` en `qrUrl` | PENDIENTE |
-| 50 | `Factura_DuplicateCompositeKeyBlocked` | Fase 1 | Misma combinación `RUC + NumeroFactura + FechaEmision + Total` enviada dos veces | Mismo `INVOICE_COMPOSITE_HMAC`; segunda solicitud reporta `DUPLICATE_INVOICE_COMPOSITE` | PENDIENTE |
-| 51 | `Persistence_DuplicateHashesNeverStorePii` | Fase 1 | Inspección de filas creadas en `huellas_documentales` | Solo existe hash hex de 64 chars; ningún número de cédula, RUC ni monto en claro | PENDIENTE |
+| 42 | `CedulaNormalizer_StripsLeadingZeros` | Fase 1 | `"08-0800-00123"` y `"01-AV-0012-00345"` | Se normalizan a `"8-800-123"` y `"1-AV-12-345"` antes de validar/hashear | PASS |
+| 43 | `Cedula_DuplicateDetectedDespiteLeadingZeros` | Fase 1 | Primera validación con `"8-800-123"`, segunda con `"08-0800-00123"` | Mismo `IDENTITY_HMAC`; segunda ejecución reporta `DUPLICATE_DOCUMENT_DETECTED` | PASS |
+| 44 | `Factura_ValidItbmsTenAndFifteenPercent` | Fase 1 | `subtotal: 100`, `itbms: 10`, `total: 110` y `subtotal: 100`, `itbms: 15`, `total: 115` | `IsValid = true` (tasas fiscales panameñas 10 % y 15 % aceptadas) | PASS |
+| 45 | `Factura_InvalidItbmsNonStandardRate` | Fase 1 | `subtotal: 100`, `itbms: 12`, `total: 112` (12 % inexistente en Panamá) | Error `INCONSISTENT_TAX_RATE` en `itbms` | PASS |
+| 46 | `PanamaRucDvValidator_ValidNaturalAndJuridicalRuc` | Fase 1 | RUCs ficticios con DV matemáticamente correcto (módulo 11 DGI) | `IsValid = true` | PASS |
+| 47 | `PanamaRucDvValidator_InvalidCheckDigit` | Fase 1 | RUC con estructura válida pero `dv` alterado | Error `INVALID_RUC_DV` en `rucEmisor` / `dv` | PASS |
+| 48 | `Factura_ValidCufeAndOfficialDgiQrUrl` | Fase 1 | `cufe` válido de 66 caracteres (`FE...`) + URL `https://dgi-fep.mef.gob.pa/...` | `IsValid = true` | PASS |
+| 49 | `Factura_SuspiciousNonOfficialQrDomain` | Fase 1 | `qrUrl: "https://factura-falsa.example.com/?chFE=..."` | Error `INVALID_DGI_QR_DOMAIN` en `qrUrl` | PASS |
+| 50 | `Factura_DuplicateCompositeKeyBlocked` | Fase 1 | Misma combinación `RUC + NumeroFactura + FechaEmision + Total` enviada dos veces | Mismo `INVOICE_COMPOSITE_HMAC`; segunda solicitud reporta `DUPLICATE_INVOICE_COMPOSITE` | PASS |
+| 51 | `Persistence_DuplicateHashesNeverStorePii` | Fase 1 | Inspección de filas creadas en `huellas_documentales` | Solo existe hash hex de 64 chars; ningún número de cédula, RUC ni monto en claro | PASS |
 
 ### 4.2. Fase 2 — Capa Forense de Archivos (SHA-256, EXIF/XMP/PDF, pHash) y Seguridad Multipart
 

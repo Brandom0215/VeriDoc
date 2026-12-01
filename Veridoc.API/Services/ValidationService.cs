@@ -9,14 +9,20 @@ namespace Veridoc.API.Services;
 
 /// <summary>
 /// Implementación del servicio orquestador de validaciones documentales.
-/// Selecciona dinámicamente el validador correspondiente al tipo de documento, ejecuta todas sus reglas
-/// y persiste el historial de auditoría en PostgreSQL respetando la minimización de datos (Ley 81 de 2019).
+/// Selecciona dinámicamente el validador correspondiente al tipo de documento, ejecuta todas sus reglas,
+/// verifica duplicidad mediante huellas <c>HMAC-SHA256</c> y persiste el historial de auditoría en PostgreSQL
+/// respetando la minimización de datos (Ley 81 de 2019).
 /// </summary>
 public class ValidationService : IValidationService
 {
+    private const string IdentityHmacType = "IDENTITY_HMAC";
+    private const string InvoiceCompositeHmacType = "INVOICE_COMPOSITE_HMAC";
+
     private readonly Dictionary<string, IDocumentValidator> _validatorsByType;
     private readonly ILogger<ValidationService> _logger;
     private readonly VeridocDbContext? _dbContext;
+    private readonly IFingerprintService _fingerprintService;
+    private readonly IDocumentFingerprintStore? _fingerprintStore;
     private readonly bool _requirePersistence;
 
     /// <summary>
@@ -25,12 +31,16 @@ public class ValidationService : IValidationService
     /// <param name="validators">Colección de validadores documentales registrados en el contenedor de dependencias.</param>
     /// <param name="logger">Servicio de registro de eventos de validación (sin almacenar datos sensibles).</param>
     /// <param name="dbContext">Contexto opcional de Entity Framework Core para persistencia en PostgreSQL.</param>
-    /// <param name="configuration">Configuración de la aplicación para determinar políticas de persistencia.</param>
+    /// <param name="configuration">Configuración de la aplicación para determinar políticas de persistencia y clave HMAC.</param>
+    /// <param name="fingerprintService">Servicio opcional para generación de huellas HMAC-SHA256.</param>
+    /// <param name="fingerprintStore">Almacén opcional de huellas documentales (por defecto usa EF Core cuando existe <paramref name="dbContext"/>).</param>
     public ValidationService(
         IEnumerable<IDocumentValidator> validators,
         ILogger<ValidationService> logger,
         VeridocDbContext? dbContext = null,
-        IConfiguration? configuration = null)
+        IConfiguration? configuration = null,
+        IFingerprintService? fingerprintService = null,
+        IDocumentFingerprintStore? fingerprintStore = null)
     {
         _validatorsByType = validators.ToDictionary(
             v => v.DocumentType,
@@ -38,6 +48,8 @@ public class ValidationService : IValidationService
             StringComparer.OrdinalIgnoreCase);
         _logger = logger;
         _dbContext = dbContext;
+        _fingerprintService = fingerprintService ?? new FingerprintService(configuration);
+        _fingerprintStore = fingerprintStore ?? (dbContext is not null ? new EfDocumentFingerprintStore(dbContext) : null);
 
         // Si RequirePersistence es true (valor por defecto cuando se inyecta un DbContext en pruebas de persistencia),
         // un fallo de conexión a PostgreSQL lanzará excepción para devolver HTTP 500 controlado.
@@ -92,11 +104,11 @@ public class ValidationService : IValidationService
                 }
             };
 
-            await TryPersistValidationResultAsync(invalidLengthResponse, correlationId, cancellationToken);
+            await TryPersistValidationResultAsync(invalidLengthResponse, correlationId, null, cancellationToken);
             return invalidLengthResponse;
         }
 
-        // 2. Comprobar que el tipo de documento esté soportado en el MVP
+        // 2. Comprobar que el tipo de documento esté soportado
         if (!_validatorsByType.TryGetValue(normalizedType, out IDocumentValidator? validator))
         {
             string supportedList = string.Join(", ", _validatorsByType.Keys);
@@ -116,7 +128,7 @@ public class ValidationService : IValidationService
                 }
             };
 
-            await TryPersistValidationResultAsync(unsupportedResponse, correlationId, cancellationToken);
+            await TryPersistValidationResultAsync(unsupportedResponse, correlationId, null, cancellationToken);
             return unsupportedResponse;
         }
 
@@ -142,12 +154,29 @@ public class ValidationService : IValidationService
                 }
             };
 
-            await TryPersistValidationResultAsync(missingDocumentResponse, correlationId, cancellationToken);
+            await TryPersistValidationResultAsync(missingDocumentResponse, correlationId, null, cancellationToken);
             return missingDocumentResponse;
         }
 
         // 4. Ejecutar todas las reglas del validador correspondiente
         List<ValidationErrorDto> errors = validator.Validate(request.Document.Value);
+
+        // 5. Verificar duplicidad mediante huella criptográfica HMAC-SHA256 sin PII (ADR-009 / Ley 81)
+        FingerprintCandidate? fingerprint = BuildFingerprintCandidate(validator.DocumentType, request.Document.Value, errors);
+        if (fingerprint is not null && _fingerprintStore is not null)
+        {
+            bool isDuplicate = await TryCheckDuplicateFingerprintAsync(fingerprint, correlationId, cancellationToken);
+            if (isDuplicate)
+            {
+                errors.Add(new ValidationErrorDto
+                {
+                    Field = fingerprint.Field,
+                    Code = fingerprint.DuplicateErrorCode,
+                    Message = fingerprint.DuplicateMessage
+                });
+            }
+        }
+
         bool isValid = errors.Count == 0;
 
         // Registro de observabilidad sin datos personales (Ley 81 de 2019)
@@ -166,8 +195,9 @@ public class ValidationService : IValidationService
             Errors = errors
         };
 
-        // 5. Persistir el resultado de auditoría en PostgreSQL (sin guardar datos personales del documento)
-        await TryPersistValidationResultAsync(response, correlationId, cancellationToken);
+        // 6. Persistir el resultado de auditoría y la huella HMAC (solo si el documento es válido) sin datos personales
+        FingerprintCandidate? fingerprintToPersist = isValid ? fingerprint : null;
+        await TryPersistValidationResultAsync(response, correlationId, fingerprintToPersist, cancellationToken);
 
         return response;
     }
@@ -223,17 +253,136 @@ public class ValidationService : IValidationService
     }
 
     /// <summary>
-    /// Guarda el registro de validación y sus errores en PostgreSQL.
+    /// Construye la huella criptográfica <c>HMAC-SHA256</c> candidata según el tipo documental
+    /// únicamente cuando los campos clave superaron la validación sintáctica.
+    /// </summary>
+    private FingerprintCandidate? BuildFingerprintCandidate(
+        string documentType,
+        JsonElement documentElement,
+        List<ValidationErrorDto> existingErrors)
+    {
+        if (string.Equals(documentType, "cedula_identidad", StringComparison.OrdinalIgnoreCase))
+        {
+            if (existingErrors.Any(e => string.Equals(e.Field, "numeroCedula", StringComparison.OrdinalIgnoreCase)))
+            {
+                return null;
+            }
+
+            if (!JsonElementHelper.TryGetNonEmptyString(documentElement, "numeroCedula", out string? rawCedula, out _) ||
+                string.IsNullOrWhiteSpace(rawCedula))
+            {
+                return null;
+            }
+
+            string normalizedCedula = PanamanianCedulaNormalizer.Normalize(rawCedula);
+            string hmac = _fingerprintService.ComputeIdentityHmac(normalizedCedula);
+
+            return new FingerprintCandidate(
+                IdentityHmacType,
+                hmac,
+                "numeroCedula",
+                "DUPLICATE_DOCUMENT_DETECTED",
+                "Ya existe una validación previa registrada para este documento de identidad.");
+        }
+
+        if (string.Equals(documentType, "factura_comercial", StringComparison.OrdinalIgnoreCase))
+        {
+            bool keyFieldHasError = existingErrors.Any(e =>
+                string.Equals(e.Field, "rucEmisor", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(e.Field, "numeroFactura", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(e.Field, "fechaEmision", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(e.Field, "total", StringComparison.OrdinalIgnoreCase));
+
+            if (keyFieldHasError)
+            {
+                return null;
+            }
+
+            if (!JsonElementHelper.TryGetNonEmptyString(documentElement, "rucEmisor", out string? rawRuc, out _) ||
+                !JsonElementHelper.TryGetNonEmptyString(documentElement, "numeroFactura", out string? numeroFactura, out _) ||
+                !JsonElementHelper.TryGetNonEmptyString(documentElement, "fechaEmision", out string? fechaEmision, out _) ||
+                !JsonElementHelper.TryGetDecimal(documentElement, "total", out decimal total, out _))
+            {
+                return null;
+            }
+
+            if (!PanamaRucDvValidator.TryExtractRucAndDv(rawRuc, out string normalizedBaseRuc, out _))
+            {
+                return null;
+            }
+
+            string hmac = _fingerprintService.ComputeInvoiceCompositeHmac(
+                normalizedBaseRuc,
+                numeroFactura!,
+                fechaEmision!,
+                total);
+
+            return new FingerprintCandidate(
+                InvoiceCompositeHmacType,
+                hmac,
+                "numeroFactura",
+                "DUPLICATE_INVOICE_COMPOSITE",
+                "Ya existe una factura registrada con la misma combinación de RUC, número, fecha de emisión y total.");
+        }
+
+        return null;
+    }
+
+    private async Task<bool> TryCheckDuplicateFingerprintAsync(
+        FingerprintCandidate candidate,
+        string correlationId,
+        CancellationToken cancellationToken)
+    {
+        if (_fingerprintStore is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            return await _fingerprintStore.ExistsAsync(candidate.TipoHuella, candidate.ValorHash, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(
+                ex,
+                "Fallo al consultar duplicidad en huellas_documentales. CorrelationId={CorrelationId}",
+                correlationId);
+
+            if (_requirePersistence)
+            {
+                throw;
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Guarda el registro de validación, sus errores y, si aplica, la huella documental HMAC en PostgreSQL.
     /// Si <c>_requirePersistence</c> es <c>true</c>, propaga cualquier excepción de base de datos para que
     /// <see cref="Middlewares.GlobalExceptionMiddleware"/> devuelva un HTTP 500 controlado.
     /// </summary>
     private async Task TryPersistValidationResultAsync(
         ValidationResponseDto response,
         string correlationId,
+        FingerprintCandidate? fingerprintToPersist,
         CancellationToken cancellationToken)
     {
+        // Escenario sin DbContext pero con almacén de huellas inyectado (pruebas unitarias de duplicidad)
         if (_dbContext is null)
         {
+            if (_fingerprintStore is not null && fingerprintToPersist is not null)
+            {
+                await _fingerprintStore.SaveAsync(new HuellaDocumental
+                {
+                    CodigoTipoDocumento = response.DocumentType,
+                    TipoHuella = fingerprintToPersist.TipoHuella,
+                    ValorHash = fingerprintToPersist.ValorHash,
+                    FechaRegistroUtc = response.ValidatedAtUtc
+                }, cancellationToken);
+            }
+
             return;
         }
 
@@ -259,6 +408,17 @@ public class ValidationService : IValidationService
                 }).ToList()
             };
 
+            if (fingerprintToPersist is not null)
+            {
+                validacionEntity.HuellasDocumentales.Add(new HuellaDocumental
+                {
+                    CodigoTipoDocumento = response.DocumentType,
+                    TipoHuella = fingerprintToPersist.TipoHuella,
+                    ValorHash = fingerprintToPersist.ValorHash,
+                    FechaRegistroUtc = response.ValidatedAtUtc
+                });
+            }
+
             _dbContext.Validaciones.Add(validacionEntity);
             await _dbContext.SaveChangesAsync(cancellationToken);
         }
@@ -275,4 +435,11 @@ public class ValidationService : IValidationService
             }
         }
     }
+
+    private sealed record FingerprintCandidate(
+        string TipoHuella,
+        string ValorHash,
+        string Field,
+        string DuplicateErrorCode,
+        string DuplicateMessage);
 }

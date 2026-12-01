@@ -51,4 +51,9 @@ public class Validacion
     /// Colección de errores individuales detectados durante esta ejecución de validación.
     /// </summary>
     public List<DetalleError> DetallesError { get; set; } = new();
+
+    /// <summary>
+    /// Colección de huellas documentales irreversibles (<c>HMAC-SHA256</c>, <c>SHA-256</c>, <c>pHash</c>) asociadas a esta ejecución.
+    /// </summary>
+    public List<HuellaDocumental> HuellasDocumentales { get; set; } = new();
 }

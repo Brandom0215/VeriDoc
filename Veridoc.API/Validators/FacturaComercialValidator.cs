@@ -6,8 +6,9 @@ namespace Veridoc.API.Validators;
 
 /// <summary>
 /// Validador de reglas de negocio para el tipo documental Factura Comercial (<c>factura_comercial</c>).
-/// Evalúa campos obligatorios, formatos de numeración/RUC/moneda, límites de montos,
-/// consistencia aritmética (<c>subtotal + itbms = total</c>), tasa de ITBMS (0% o 7%) y fechas.
+/// Evalúa campos obligatorios, formatos de numeración/RUC/moneda, Dígito Verificador (DV) módulo 11 DGI,
+/// límites de montos, consistencia aritmética (<c>subtotal + itbms = total</c>),
+/// tasas de ITBMS panameñas (0%, 7%, 10%, 15%), estructura de CUFE y dominio oficial de QR DGI.
 /// </summary>
 public partial class FacturaComercialValidator : IDocumentValidator
 {
@@ -23,7 +24,7 @@ public partial class FacturaComercialValidator : IDocumentValidator
     [GeneratedRegex(@"^[0-9A-Z]+(?:-[0-9A-Z]+){2,3}(?:\s*DV\s*\d{1,2})?$", RegexOptions.CultureInvariant)]
     private static partial Regex RucPanamenoRegex();
 
-    private const decimal StandardItbmsRate = 0.07m;
+    private static readonly decimal[] AllowedItbmsRates = { 0.00m, 0.07m, 0.10m, 0.15m };
     private const decimal RoundingTolerance = 0.01m;
 
     private static readonly HashSet<string> AllowedCurrencies = new(StringComparer.OrdinalIgnoreCase)
@@ -36,13 +37,16 @@ public partial class FacturaComercialValidator : IDocumentValidator
     {
         "numeroFactura",
         "rucEmisor",
+        "dv",
         "nombreCliente",
         "fechaEmision",
         "fechaVencimiento",
         "subtotal",
         "itbms",
         "total",
-        "moneda"
+        "moneda",
+        "cufe",
+        "qrUrl"
     };
 
     private static readonly IReadOnlyList<RuleMetadataDto> RulesCatalog = new[]
@@ -51,13 +55,19 @@ public partial class FacturaComercialValidator : IDocumentValidator
         {
             Code = "REQUIRED_FIELD",
             Name = "Campos obligatorios de factura",
-            Description = "Todos los campos (numeroFactura, rucEmisor, nombreCliente, fechaEmision, fechaVencimiento, subtotal, itbms, total, moneda) son obligatorios."
+            Description = "Todos los campos base (numeroFactura, rucEmisor, nombreCliente, fechaEmision, fechaVencimiento, subtotal, itbms, total, moneda) son obligatorios."
         },
         new RuleMetadataDto
         {
             Code = "INVALID_FORMAT",
             Name = "Formatos de factura, RUC y moneda",
             Description = "numeroFactura debe cumplir el patrón FAC-XXXX, rucEmisor debe tener estructura válida de RUC y moneda debe ser USD o PAB."
+        },
+        new RuleMetadataDto
+        {
+            Code = "INVALID_RUC_DV",
+            Name = "Validación matemática de RUC y Dígito Verificador (DGI)",
+            Description = "Cuando se proporciona el Dígito Verificador (campo dv o sufijo DV XX), debe coincidir con el algoritmo oficial Módulo 11 de la DGI de Panamá."
         },
         new RuleMetadataDto
         {
@@ -74,14 +84,32 @@ public partial class FacturaComercialValidator : IDocumentValidator
         new RuleMetadataDto
         {
             Code = "INCONSISTENT_TAX_RATE",
-            Name = "Congruencia de tasa de ITBMS",
-            Description = "El monto de itbms debe corresponder al 0% (exento) o al 7% del subtotal (con tolerancia de redondeo de ±0.01)."
+            Name = "Congruencia de tasa de ITBMS (Panamá)",
+            Description = "El monto de itbms debe corresponder al 0% (exento), 7% (general), 10% (licores/hospedaje) o 15% (tabaco) del subtotal (±0.01)."
         },
         new RuleMetadataDto
         {
             Code = "INCONSISTENT_INVOICE_DATES",
             Name = "Consistencia cronológica de fechas de factura",
             Description = "fechaEmision y fechaVencimiento deben tener formato YYYY-MM-DD, fechaEmision no puede ser futura y fechaVencimiento debe ser mayor o igual a fechaEmision."
+        },
+        new RuleMetadataDto
+        {
+            Code = "INVALID_CUFE_FORMAT",
+            Name = "Estructura oficial de CUFE (SFEP / DGI)",
+            Description = "Cuando se proporciona cufe, debe tener exactamente 66 caracteres iniciando con FE según el formato SFEP."
+        },
+        new RuleMetadataDto
+        {
+            Code = "INVALID_DGI_QR_DOMAIN",
+            Name = "Dominio oficial de QR DGI (Anti-Phishing)",
+            Description = "Cuando se proporciona qrUrl, debe apuntar vía HTTPS exclusivamente al dominio oficial dgi-fep.mef.gob.pa."
+        },
+        new RuleMetadataDto
+        {
+            Code = "DUPLICATE_INVOICE_COMPOSITE",
+            Name = "Control de duplicidad compuesta de factura (HMAC-SHA256)",
+            Description = "Detecta facturas repetidas mediante huella HMAC-SHA256 de rucNormalizado|numeroFactura|fechaEmision|total sin almacenar PII."
         }
     };
 
@@ -136,6 +164,11 @@ public partial class FacturaComercialValidator : IDocumentValidator
         bool hasItbms = TryExtractRequiredDecimal(documentElement, "itbms", out decimal itbms, errors);
         bool hasTotal = TryExtractRequiredDecimal(documentElement, "total", out decimal total, errors);
 
+        // Campos opcionales v2.0 (SFEP / DGI): dv, cufe, qrUrl (URLs SFEP pueden superar 200 caracteres)
+        string? explicitDv = ExtractOptionalString(documentElement, "dv", errors);
+        string? cufe = ExtractOptionalString(documentElement, "cufe", errors);
+        string? qrUrl = ExtractOptionalString(documentElement, "qrUrl", errors, maxLength: 512);
+
         // Regla 2: Validaciones de formato (numeroFactura, rucEmisor, nombreCliente, moneda)
         if (numeroFactura is not null && !NumeroFacturaRegex().IsMatch(numeroFactura))
         {
@@ -147,14 +180,35 @@ public partial class FacturaComercialValidator : IDocumentValidator
             });
         }
 
-        if (rucEmisor is not null && (rucEmisor.Length < 5 || rucEmisor.Length > 30 || !RucPanamenoRegex().IsMatch(rucEmisor)))
+        if (rucEmisor is not null)
         {
-            errors.Add(new ValidationErrorDto
+            if (rucEmisor.Length < 5 || rucEmisor.Length > 30 || !RucPanamenoRegex().IsMatch(rucEmisor))
             {
-                Field = "rucEmisor",
-                Code = "INVALID_FORMAT",
-                Message = "El campo 'rucEmisor' no tiene un formato de RUC válido (ejemplo válido: '1556789-1-700123' o '8-888-8888')."
-            });
+                errors.Add(new ValidationErrorDto
+                {
+                    Field = "rucEmisor",
+                    Code = "INVALID_FORMAT",
+                    Message = "El campo 'rucEmisor' no tiene un formato de RUC válido (ejemplo válido: '1556789-1-700123' o '8-888-8888')."
+                });
+            }
+            else if (PanamaRucDvValidator.TryExtractRucAndDv(rucEmisor, out string normalizedBaseRuc, out string? embeddedDv))
+            {
+                // Regla DGI v2.0: Validar Dígito Verificador si se envió en campo 'dv' o embebido como 'DV XX'
+                string? dvToValidate = explicitDv ?? embeddedDv;
+                if (dvToValidate is not null)
+                {
+                    string targetField = explicitDv is not null ? "dv" : "rucEmisor";
+                    if (!PanamaRucDvValidator.ValidateDv(normalizedBaseRuc, dvToValidate))
+                    {
+                        errors.Add(new ValidationErrorDto
+                        {
+                            Field = targetField,
+                            Code = "INVALID_RUC_DV",
+                            Message = "El Dígito Verificador (DV) no corresponde matemáticamente al RUC del emisor según el algoritmo Módulo 11 de la DGI."
+                        });
+                    }
+                }
+            }
         }
 
         if (nombreCliente is not null && nombreCliente.Length < 3)
@@ -213,7 +267,7 @@ public partial class FacturaComercialValidator : IDocumentValidator
             });
         }
 
-        // Regla 4 y 5: Consistencia aritmética (subtotal + itbms == total) y congruencia de ITBMS (0% o 7%)
+        // Regla 4 y 5: Consistencia aritmética (subtotal + itbms == total) y tasas ITBMS de Panamá (0%, 7%, 10%, 15%)
         if (hasSubtotal && hasItbms && hasTotal && amountsWithinBounds)
         {
             decimal expectedTotal = Math.Round(subtotal + itbms, 2, MidpointRounding.AwayFromZero);
@@ -229,17 +283,24 @@ public partial class FacturaComercialValidator : IDocumentValidator
                 });
             }
 
-            decimal expectedSevenPercent = Math.Round(subtotal * StandardItbmsRate, 2, MidpointRounding.AwayFromZero);
-            bool isTaxExempt = itbms == 0m;
-            bool isSevenPercent = Math.Abs(itbms - expectedSevenPercent) <= RoundingTolerance;
+            bool matchesOfficialRate = false;
+            foreach (decimal rate in AllowedItbmsRates)
+            {
+                decimal expectedTax = Math.Round(subtotal * rate, 2, MidpointRounding.AwayFromZero);
+                if (Math.Abs(itbms - expectedTax) <= RoundingTolerance)
+                {
+                    matchesOfficialRate = true;
+                    break;
+                }
+            }
 
-            if (!isTaxExempt && !isSevenPercent)
+            if (!matchesOfficialRate)
             {
                 errors.Add(new ValidationErrorDto
                 {
                     Field = "itbms",
                     Code = "INCONSISTENT_TAX_RATE",
-                    Message = $"El campo 'itbms' ({itbms:F2}) debe ser 0.00 (exento) o corresponder al 7% del subtotal ({expectedSevenPercent:F2})."
+                    Message = $"El campo 'itbms' ({itbms:F2}) debe corresponder a una tasa oficial de Panamá: 0% (exento), 7%, 10% o 15% del subtotal."
                 });
             }
         }
@@ -296,6 +357,40 @@ public partial class FacturaComercialValidator : IDocumentValidator
             }
         }
 
+        // Reglas SFEP / DGI v2.0: CUFE (66 chars) y dominio oficial QR DGI
+        if (cufe is not null && !PanamaCufeValidator.IsValidCufe(cufe))
+        {
+            errors.Add(new ValidationErrorDto
+            {
+                Field = "cufe",
+                Code = "INVALID_CUFE_FORMAT",
+                Message = "El campo 'cufe' no cumple el formato oficial SFEP de la DGI (66 caracteres iniciando con 'FE')."
+            });
+        }
+
+        if (qrUrl is not null)
+        {
+            if (!PanamaCufeValidator.IsValidOfficialDgiQrUrl(qrUrl, out string? qrChFe))
+            {
+                errors.Add(new ValidationErrorDto
+                {
+                    Field = "qrUrl",
+                    Code = "INVALID_DGI_QR_DOMAIN",
+                    Message = $"La URL del código QR debe usar HTTPS y apuntar exclusivamente al dominio oficial '{PanamaCufeValidator.OfficialDgiHost}'."
+                });
+            }
+            else if (cufe is not null && !string.IsNullOrWhiteSpace(qrChFe) &&
+                     !string.Equals(cufe.Trim(), qrChFe.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                errors.Add(new ValidationErrorDto
+                {
+                    Field = "qrUrl",
+                    Code = "QR_DATA_MISMATCH",
+                    Message = "El CUFE contenido en la URL del código QR (chFE) no coincide con el campo 'cufe' declarado en la factura."
+                });
+            }
+        }
+
         return errors;
     }
 
@@ -329,6 +424,38 @@ public partial class FacturaComercialValidator : IDocumentValidator
             Code = "REQUIRED_FIELD",
             Message = $"El campo '{fieldName}' es obligatorio y no puede estar vacío."
         });
+        return null;
+    }
+
+    /// <summary>
+    /// Extrae un campo de texto opcional; solo reporta error si la propiedad existe pero tiene un tipo JSON inválido o excede longitud.
+    /// </summary>
+    private static string? ExtractOptionalString(
+        JsonElement element,
+        string fieldName,
+        List<ValidationErrorDto> errors,
+        int maxLength = JsonElementHelper.MaxStringFieldLength)
+    {
+        if (!JsonElementHelper.TryGetPropertyIgnoreCase(element, fieldName, out _))
+        {
+            return null;
+        }
+
+        if (JsonElementHelper.TryGetNonEmptyString(element, fieldName, out string? value, out bool isInvalidType, maxLength))
+        {
+            return value;
+        }
+
+        if (isInvalidType)
+        {
+            errors.Add(new ValidationErrorDto
+            {
+                Field = fieldName,
+                Code = "INVALID_FORMAT",
+                Message = $"El campo '{fieldName}' debe ser una cadena de texto válida."
+            });
+        }
+
         return null;
     }
 

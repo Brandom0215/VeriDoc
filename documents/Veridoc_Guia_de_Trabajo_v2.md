@@ -22,17 +22,17 @@
 
 ### Tareas Técnicas Paso a Paso
 
-- [ ] **1.1. Configuración y Secretos de Huellas (`appsettings.json` / `appsettings.Development.json`)**
+- [x] **1.1. Configuración y Secretos de Huellas (`appsettings.json` / `appsettings.Development.json`)**
   - Agregar sección `"Security": { "FingerprintHmacKey": "" }` en `appsettings.json` (vacío en Git) y clave local de desarrollo en `appsettings.Development.json`.
   - Crear `Services/IFingerprintService.cs` y `Services/FingerprintService.cs` para generar `HMAC-SHA256` en hexadecimal (64 chars) de forma determinista y sin exponer PII.
 
-- [ ] **1.2. Normalización y Fortalecimiento de Cédula (`Validators/`)**
+- [x] **1.2. Normalización y Fortalecimiento de Cédula (`Validators/`)**
   - Crear `Validators/PanamanianCedulaNormalizer.cs`: elimina ceros a la izquierda por segmento (`08-0800-00123 → 8-800-123`, `01-AV-0012-00345 → 1-AV-12-345`).
   - Actualizar `CedulaIdentidadValidator.cs`:
     - Normalizar `numeroCedula` antes de aplicar el regex oficial.
     - Admitir `nombreCompleto` **o** la dupla `nombres` + `apellidos` (manteniendo retrocompatibilidad con v1.0).
 
-- [ ] **1.3. Reglas Fiscales Panameñas DGI / SFEP (`Validators/`)**
+- [x] **1.3. Reglas Fiscales Panameñas DGI / SFEP (`Validators/`)**
   - Crear `Validators/PanamaRucDvValidator.cs`: algoritmo oficial módulo 11 de la DGI (Persona Natural, Jurídica, `NT`, `PE`, `E`, `N`, `AV`, `PI`).
   - Crear `Validators/PanamaCufeValidator.cs`: valida estructura oficial del **CUFE** (`FE...`, 66 caracteres) y dominio oficial QR DGI (`https://dgi-fep.mef.gob.pa/...`, reportando `INVALID_DGI_QR_DOMAIN` si apunta a otro dominio).
   - Actualizar `FacturaComercialValidator.cs`:
@@ -40,17 +40,17 @@
     - Validar `dv` cuando esté presente en `rucEmisor` o campo `dv` (`INVALID_RUC_DV`).
     - Validar `cufe` y `qrUrl` cuando se incluyan en el documento JSON.
 
-- [ ] **1.4. Persistencia de Huellas Documentales (`Models/`, `Data/`, `Services/`)**
+- [x] **1.4. Persistencia de Huellas Documentales (`Models/`, `Data/`, `Services/`)**
   - Crear entidad `Models/HuellaDocumental.cs` (`Id`, `ValidacionId`, `CodigoTipoDocumento`, `TipoHuella`, `ValorHash`, `ValorPHashBits`, `FechaRegistroUtc`).
   - Mapear `huellas_documentales` y sus índices en `Data/VeridocDbContext.cs` y agregar el DDL idempotente en `Data/DbInitializer.cs`.
   - Integrar en `ValidationService.cs`:
     - `IDENTITY_HMAC` sobre cédula normalizada → reportar `DUPLICATE_DOCUMENT_DETECTED` si ya existe.
     - `INVOICE_COMPOSITE_HMAC` sobre `rucNormalizado|numeroFactura|fechaEmision|total:F2` → reportar `DUPLICATE_INVOICE_COMPOSITE` si ya existe.
 
-- [ ] **1.5. Pruebas de Fase 1 (`Veridoc.Tests/`)**
+- [x] **1.5. Pruebas de Fase 1 (`Veridoc.Tests/`)**
   - Actualizar Caso `#26` en `FacturaComercialValidatorTests.cs` (probar tasa inválida `12%` en lugar de `15%`).
   - Implementar casos `#42` a `#51` (normalización, duplicidad con ceros a la izquierda, ITBMS 10%/15%/12%, RUC+DV, CUFE, dominio QR falso, llave compuesta de factura y verificación de cero PII en `huellas_documentales`).
-  - **Gate de salida:** `dotnet test Veridoc.slnx` 100 % PASS.
+  - **Gate de salida:** `dotnet test Veridoc.slnx` 100 % PASS (`61/61` ejecuciones en `157 ms`).
 
 ---
 
