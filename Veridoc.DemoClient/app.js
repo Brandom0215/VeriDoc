@@ -1,49 +1,43 @@
 /**
  * ============================================================================
- * Veridoc.DemoClient - Cliente JavaScript desacoplado para Veridoc API
+ * VeriDoc — Cliente Web Desacoplado (v2.0)
  * ============================================================================
- * Responsabilidad:
- * - Capturar los datos de prueba seleccionados o ingresados por el usuario.
- * - Enviar solicitudes HTTP (fetch) a Veridoc.API adjuntando la cabecera X-Api-Key.
- * - Renderizar la respuesta JSON del servidor sin duplicar ninguna regla de negocio.
+ * Responsabilidad exclusiva de presentación:
+ * - Capturar archivos (PDF/JPG/PNG) y datos estructurados del usuario.
+ * - Aplicar únicamente límites básicos de interfaz (<= 10 MB y extensión).
+ * - Enviar solicitudes HTTP (JSON o multipart/form-data) a Veridoc.API.
+ * - Renderizar el diagnóstico, análisis forense, errores e historial sin
+ *   duplicar ninguna regla de negocio en el navegador.
  */
 
 "use strict";
 
-/**
- * Definición de la estructura visual de los formularios por tipo de documento.
- * Nota: Solo define etiquetas y tipos de input HTML para facilitar la demostración;
- * ninguna validación de negocio se ejecuta en el navegador.
- */
+const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB (límite de interfaz)
+const ALLOWED_MIME_TYPES = new Set(["application/pdf", "image/jpeg", "image/png"]);
+const ALLOWED_EXTENSIONS = new Set([".pdf", ".jpg", ".jpeg", ".png"]);
+
 const DOCUMENT_SCHEMAS = {
     cedula_identidad: [
-        { name: "numeroCedula", label: "Número de Cédula", type: "text", placeholder: "Ej. 8-888-8888" },
-        { name: "nombreCompleto", label: "Nombre Completo", type: "text", placeholder: "Ej. Juan Carlos Pérez" },
-        { name: "fechaNacimiento", label: "Fecha de Nacimiento (YYYY-MM-DD)", type: "text", placeholder: "1995-05-15" },
-        { name: "fechaExpedicion", label: "Fecha de Expedición (YYYY-MM-DD)", type: "text", placeholder: "2022-06-01" },
-        { name: "fechaExpiracion", label: "Fecha de Expiración (YYYY-MM-DD)", type: "text", placeholder: "2032-06-01" },
+        { name: "numeroCedula", label: "Número de cédula", type: "text", placeholder: "8-888-8888" },
+        { name: "nombreCompleto", label: "Nombre completo", type: "text", placeholder: "Juan Carlos Pérez" },
+        { name: "fechaNacimiento", label: "Fecha de nacimiento", type: "text", placeholder: "1995-05-15" },
+        { name: "fechaExpedicion", label: "Fecha de expedición", type: "text", placeholder: "2022-06-01" },
+        { name: "fechaExpiracion", label: "Fecha de expiración", type: "text", placeholder: "2032-06-01" },
         { name: "nacionalidad", label: "Nacionalidad", type: "text", placeholder: "Panameña" }
     ],
     factura_comercial: [
-        { name: "numeroFactura", label: "Número de Factura", type: "text", placeholder: "Ej. FAC-0001" },
-        { name: "rucEmisor", label: "RUC del Emisor", type: "text", placeholder: "Ej. 1556789-1-700123" },
-        { name: "nombreCliente", label: "Nombre del Cliente", type: "text", placeholder: "Ej. Distribuidora Istmeña S.A." },
-        { name: "fechaEmision", label: "Fecha de Emisión (YYYY-MM-DD)", type: "text", placeholder: "2026-02-01" },
-        { name: "fechaVencimiento", label: "Fecha de Vencimiento (YYYY-MM-DD)", type: "text", placeholder: "2026-03-01" },
+        { name: "numeroFactura", label: "Número de factura", type: "text", placeholder: "FAC-0001" },
+        { name: "rucEmisor", label: "RUC del emisor", type: "text", placeholder: "1556789-1-700123" },
+        { name: "nombreCliente", label: "Nombre del cliente", type: "text", placeholder: "Distribuidora Istmeña S.A." },
+        { name: "fechaEmision", label: "Fecha de emisión", type: "text", placeholder: "2026-02-01" },
+        { name: "fechaVencimiento", label: "Fecha de vencimiento", type: "text", placeholder: "2026-03-01" },
         { name: "subtotal", label: "Subtotal", type: "number", step: "0.01", placeholder: "100.00" },
-        { name: "itbms", label: "ITBMS (0% o 7%)", type: "number", step: "0.01", placeholder: "7.00" },
+        { name: "itbms", label: "ITBMS", type: "number", step: "0.01", placeholder: "7.00" },
         { name: "total", label: "Total", type: "number", step: "0.01", placeholder: "107.00" },
-        { name: "moneda", label: "Moneda (USD o PAB)", type: "text", placeholder: "USD" }
-    ],
-    pasaporte: [
-        { name: "numeroPasaporte", label: "Número de Pasaporte", type: "text", placeholder: "PA-998877" },
-        { name: "titular", label: "Titular", type: "text", placeholder: "Usuario de Prueba" }
+        { name: "moneda", label: "Moneda", type: "text", placeholder: "USD" }
     ]
 };
 
-/**
- * Casos de prueba ficticios preconfigurados para demostrar rápidamente escenarios válidos e inválidos.
- */
 const PRESET_CASES = {
     cedula_valida: {
         documentType: "cedula_identidad",
@@ -90,58 +84,127 @@ const PRESET_CASES = {
             fechaEmision: "2026-03-10",
             fechaVencimiento: "2026-02-01",
             subtotal: 100.00,
-            itbms: 15.00,
+            itbms: 12.00,
             total: 120.00,
             moneda: "EUR"
         }
     }
 };
 
-// Estado local de modo de edición ("form" o "json")
+// Estado de la interfaz
+let currentDocType = "cedula_identidad";
 let currentEditMode = "form";
+const attachedFiles = {
+    front: null,
+    back: null,
+    invoice: null
+};
+const previewObjectUrls = {
+    front: null,
+    back: null,
+    invoice: null
+};
 
-// Referencias a elementos del DOM
+// Referencias DOM
 const apiBaseUrlInput = document.getElementById("apiBaseUrl");
 const apiKeyInput = document.getElementById("apiKeyInput");
-const documentTypeSelect = document.getElementById("documentTypeSelect");
+const settingsPopover = document.getElementById("settingsPopover");
+const btnToggleSettings = document.getElementById("btnToggleSettings");
+const presetSelect = document.getElementById("presetSelect");
+
+const cedulaUploadGrid = document.getElementById("cedulaUploadGrid");
+const facturaUploadGrid = document.getElementById("facturaUploadGrid");
+const fileValidationMsg = document.getElementById("fileValidationMsg");
+
 const dynamicFormContainer = document.getElementById("dynamicFormContainer");
 const rawJsonContainer = document.getElementById("rawJsonContainer");
 const rawJsonTextarea = document.getElementById("rawJsonTextarea");
 const tabFormMode = document.getElementById("tabFormMode");
 const tabJsonMode = document.getElementById("tabJsonMode");
+const btnValidate = document.getElementById("btnValidate");
 
-/**
- * Obtiene la URL base limpia (sin barra diagonal final) configurada por el usuario.
- * @returns {string} URL base de Veridoc API.
- */
 function getCleanApiBaseUrl() {
     return (apiBaseUrlInput.value || "").trim().replace(/\/+$/, "");
 }
 
-/**
- * Genera dinámicamente los campos HTML del formulario según el tipo de documento seleccionado.
- * @param {string} documentType Identificador del tipo documental.
- * @param {Object} initialData Objeto opcional con valores iniciales para poblar los inputs.
- */
-function renderFormFields(documentType, initialData = {}) {
+function formatFileSize(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function getFileExtension(filename) {
+    const idx = filename.lastIndexOf(".");
+    return idx >= 0 ? filename.slice(idx).toLowerCase() : "";
+}
+
+function showFileError(message) {
+    if (!message) {
+        fileValidationMsg.textContent = "";
+        fileValidationMsg.classList.add("hidden");
+        return;
+    }
+    fileValidationMsg.textContent = message;
+    fileValidationMsg.classList.remove("hidden");
+}
+
+// ============================================================================
+// Navegación entre vistas (Validar / Historial / Reglas)
+// ============================================================================
+
+function switchMainView(viewName) {
+    document.querySelectorAll(".nav-tab").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.view === viewName);
+    });
+
+    document.getElementById("viewValidate").classList.toggle("hidden", viewName !== "validate");
+    document.getElementById("viewHistory").classList.toggle("hidden", viewName !== "history");
+    document.getElementById("viewRules").classList.toggle("hidden", viewName !== "rules");
+
+    if (viewName === "history") {
+        loadValidationHistory();
+    } else if (viewName === "rules") {
+        loadRulesCatalog();
+    }
+}
+
+// ============================================================================
+// Selección de tipo de documento y renderizado de campos
+// ============================================================================
+
+function selectDocumentType(docType, initialData = {}) {
+    currentDocType = docType;
+    showFileError("");
+
+    document.querySelectorAll(".seg-btn").forEach((btn) => {
+        const isActive = btn.dataset.docType === docType;
+        btn.classList.toggle("active", isActive);
+        btn.setAttribute("aria-selected", String(isActive));
+    });
+
+    cedulaUploadGrid.classList.toggle("hidden", docType !== "cedula_identidad");
+    facturaUploadGrid.classList.toggle("hidden", docType !== "factura_comercial");
+
+    renderFormFields(docType, initialData);
+}
+
+function renderFormFields(docType, initialData = {}) {
     dynamicFormContainer.innerHTML = "";
-    const fields = DOCUMENT_SCHEMAS[documentType] || [];
+    const fields = DOCUMENT_SCHEMAS[docType] || [];
 
     fields.forEach((field) => {
         const wrapper = document.createElement("div");
-        wrapper.className = "form-group";
+        wrapper.className = "field";
 
         const label = document.createElement("label");
         label.setAttribute("for", `field_${field.name}`);
-        label.textContent = `${field.label} (${field.name})`;
+        label.textContent = field.label;
 
         const input = document.createElement("input");
         input.id = `field_${field.name}`;
         input.name = field.name;
         input.type = field.type || "text";
-        if (field.step) {
-            input.step = field.step;
-        }
+        if (field.step) input.step = field.step;
         input.placeholder = field.placeholder || "";
 
         if (Object.prototype.hasOwnProperty.call(initialData, field.name) && initialData[field.name] !== null) {
@@ -158,20 +221,13 @@ function renderFormFields(documentType, initialData = {}) {
     syncFormToRawJson();
 }
 
-/**
- * Construye el objeto de solicitud (ValidationRequestDto) a partir de los valores actuales del formulario
- * y actualiza el editor JSON crudo.
- */
 function syncFormToRawJson() {
-    const docType = documentTypeSelect.value;
-    const fields = DOCUMENT_SCHEMAS[docType] || [];
+    const fields = DOCUMENT_SCHEMAS[currentDocType] || [];
     const documentObj = {};
 
     fields.forEach((field) => {
         const inputEl = document.getElementById(`field_${field.name}`);
-        if (!inputEl) {
-            return;
-        }
+        if (!inputEl) return;
 
         const rawVal = inputEl.value;
         if (field.type === "number") {
@@ -181,44 +237,179 @@ function syncFormToRawJson() {
         }
     });
 
-    const payload = {
-        documentType: docType,
-        document: documentObj
-    };
-
-    rawJsonTextarea.value = JSON.stringify(payload, null, 2);
+    rawJsonTextarea.value = JSON.stringify(
+        { documentType: currentDocType, document: documentObj },
+        null,
+        2
+    );
 }
 
-/**
- * Cambia entre la vista de Formulario de Campos y el Editor JSON Directo.
- * @param {"form"|"json"} mode Modo de visualización a activar.
- */
 function switchEditMode(mode) {
     currentEditMode = mode;
-    if (mode === "form") {
-        tabFormMode.classList.add("active");
-        tabJsonMode.classList.remove("active");
-        dynamicFormContainer.classList.remove("hidden");
-        rawJsonContainer.classList.add("hidden");
-    } else {
-        tabJsonMode.classList.add("active");
-        tabFormMode.classList.remove("active");
-        dynamicFormContainer.classList.add("hidden");
-        rawJsonContainer.classList.remove("hidden");
-    }
+    const isForm = mode === "form";
+    tabFormMode.classList.toggle("active", isForm);
+    tabFormMode.setAttribute("aria-selected", String(isForm));
+    tabJsonMode.classList.toggle("active", !isForm);
+    tabJsonMode.setAttribute("aria-selected", String(!isForm));
+
+    dynamicFormContainer.classList.toggle("hidden", !isForm);
+    rawJsonContainer.classList.toggle("hidden", isForm);
 }
 
-/**
- * Limpia el resaltado visual de errores previos en los inputs del formulario.
- */
 function clearFieldErrorHighlights() {
-    const inputs = dynamicFormContainer.querySelectorAll("input");
-    inputs.forEach((inp) => inp.classList.remove("input-invalid"));
+    dynamicFormContainer.querySelectorAll("input").forEach((inp) => inp.classList.remove("input-invalid"));
 }
 
-/**
- * Verifica la disponibilidad del servicio consumiendo GET /api/health.
- */
+// ============================================================================
+// Manejo de Carga de Archivos (Drag & Drop + Vista Previa Local)
+// ============================================================================
+
+function getSlotElements(slot) {
+    const cap = slot.charAt(0).toUpperCase() + slot.slice(1);
+    return {
+        zone: document.getElementById(`dropzone${cap}`),
+        input: document.getElementById(`fileInput${cap}`),
+        empty: document.getElementById(`empty${cap}`),
+        preview: document.getElementById(`preview${cap}`)
+    };
+}
+
+function clearFileSlot(slot) {
+    attachedFiles[slot] = null;
+    if (previewObjectUrls[slot]) {
+        URL.revokeObjectURL(previewObjectUrls[slot]);
+        previewObjectUrls[slot] = null;
+    }
+
+    const { zone, input, empty, preview } = getSlotElements(slot);
+    input.value = "";
+    preview.innerHTML = "";
+    preview.classList.add("hidden");
+    empty.classList.remove("hidden");
+    zone.classList.remove("has-file");
+}
+
+function assignFileToSlot(slot, file) {
+    showFileError("");
+    if (!file) return;
+
+    const ext = getFileExtension(file.name);
+    const isAllowedType = ALLOWED_MIME_TYPES.has(file.type) || ALLOWED_EXTENSIONS.has(ext);
+    if (!isAllowedType) {
+        showFileError("Formato no permitido. Adjunta un archivo PDF, JPG o PNG.");
+        return;
+    }
+
+    if (file.size > MAX_FILE_SIZE_BYTES) {
+        showFileError(`El archivo supera el límite de 10 MB (${formatFileSize(file.size)}).`);
+        return;
+    }
+
+    clearFileSlot(slot);
+    attachedFiles[slot] = file;
+
+    const { zone, empty, preview } = getSlotElements(slot);
+    empty.classList.add("hidden");
+    preview.classList.remove("hidden");
+    zone.classList.add("has-file");
+
+    if (file.type === "application/pdf" || ext === ".pdf") {
+        const pdfBadge = document.createElement("div");
+        pdfBadge.className = "preview-pdf-badge";
+        pdfBadge.textContent = "PDF";
+        preview.appendChild(pdfBadge);
+    } else {
+        const url = URL.createObjectURL(file);
+        previewObjectUrls[slot] = url;
+        const img = document.createElement("img");
+        img.className = "preview-thumb";
+        img.src = url;
+        img.alt = "Vista previa del documento";
+        preview.appendChild(img);
+    }
+
+    const meta = document.createElement("div");
+    meta.className = "preview-meta";
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "preview-name";
+    nameEl.textContent = file.name;
+    nameEl.title = file.name;
+
+    const sizeEl = document.createElement("span");
+    sizeEl.className = "preview-size";
+    sizeEl.textContent = formatFileSize(file.size);
+
+    meta.appendChild(nameEl);
+    meta.appendChild(sizeEl);
+    preview.appendChild(meta);
+
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "preview-remove";
+    removeBtn.title = "Quitar archivo";
+    removeBtn.textContent = "×";
+    removeBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        clearFileSlot(slot);
+    });
+    preview.appendChild(removeBtn);
+}
+
+function bindDropzone(slot) {
+    const { zone, input } = getSlotElements(slot);
+
+    zone.addEventListener("click", (e) => {
+        if (e.target.closest(".preview-remove")) return;
+        input.click();
+    });
+
+    zone.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            input.click();
+        }
+    });
+
+    input.addEventListener("change", () => {
+        if (input.files && input.files[0]) {
+            assignFileToSlot(slot, input.files[0]);
+        }
+    });
+
+    ["dragenter", "dragover"].forEach((evt) => {
+        zone.addEventListener(evt, (e) => {
+            e.preventDefault();
+            zone.classList.add("drag-over");
+        });
+    });
+
+    ["dragleave", "drop"].forEach((evt) => {
+        zone.addEventListener(evt, (e) => {
+            e.preventDefault();
+            zone.classList.remove("drag-over");
+        });
+    });
+
+    zone.addEventListener("drop", (e) => {
+        const droppedFile = e.dataTransfer?.files?.[0];
+        if (droppedFile) {
+            assignFileToSlot(slot, droppedFile);
+        }
+    });
+}
+
+function hasAttachedFilesForCurrentDoc() {
+    if (currentDocType === "cedula_identidad") {
+        return Boolean(attachedFiles.front || attachedFiles.back);
+    }
+    return Boolean(attachedFiles.invoice);
+}
+
+// ============================================================================
+// Comunicación HTTP con Veridoc.API
+// ============================================================================
+
 async function checkApiHealth() {
     const indicator = document.getElementById("healthIndicator");
     const text = document.getElementById("healthText");
@@ -227,25 +418,21 @@ async function checkApiHealth() {
     try {
         const response = await fetch(`${baseUrl}/api/health`, { method: "GET" });
         if (response.ok) {
-            const data = await response.json();
             indicator.className = "status-dot dot-online";
-            text.textContent = `API Activa (${data.status})`;
+            text.textContent = "API conectada";
         } else {
             indicator.className = "status-dot dot-offline";
-            text.textContent = `API respondió HTTP ${response.status}`;
+            text.textContent = `HTTP ${response.status}`;
         }
     } catch {
         indicator.className = "status-dot dot-offline";
-        text.textContent = "Sin conexión (Verifique que Veridoc.API esté ejecutándose)";
+        text.textContent = "Sin conexión";
     }
 }
 
-/**
- * Envía el payload JSON al endpoint POST /api/validations de Veridoc.API
- * y presenta en pantalla el resultado devuelto por el backend.
- */
 async function sendValidationRequest() {
     clearFieldErrorHighlights();
+    showFileError("");
 
     const baseUrl = getCleanApiBaseUrl();
     const apiKey = apiKeyInput.value.trim();
@@ -254,23 +441,44 @@ async function sendValidationRequest() {
         syncFormToRawJson();
     }
 
-    const rawBody = rawJsonTextarea.value;
+    const useMultipart = hasAttachedFilesForCurrentDoc();
     const startTime = performance.now();
 
-    try {
-        const headers = {
-            "Content-Type": "application/json"
-        };
+    btnValidate.disabled = true;
+    btnValidate.textContent = useMultipart ? "Analizando archivo..." : "Validando...";
 
+    try {
+        const headers = {};
         if (apiKey !== "") {
             headers["X-Api-Key"] = apiKey;
         }
 
-        const response = await fetch(`${baseUrl}/api/validations`, {
-            method: "POST",
-            headers: headers,
-            body: rawBody
-        });
+        let response;
+        if (useMultipart) {
+            const formData = new FormData();
+            formData.append("documentType", currentDocType);
+            formData.append("documentJson", rawJsonTextarea.value);
+
+            if (currentDocType === "cedula_identidad") {
+                if (attachedFiles.front) formData.append("file", attachedFiles.front);
+                if (attachedFiles.back) formData.append("backFile", attachedFiles.back);
+            } else if (attachedFiles.invoice) {
+                formData.append("file", attachedFiles.invoice);
+            }
+
+            response = await fetch(`${baseUrl}/api/validations/with-file`, {
+                method: "POST",
+                headers,
+                body: formData
+            });
+        } else {
+            headers["Content-Type"] = "application/json";
+            response = await fetch(`${baseUrl}/api/validations`, {
+                method: "POST",
+                headers,
+                body: rawJsonTextarea.value
+            });
+        }
 
         const elapsedMs = Math.round(performance.now() - startTime);
         const correlationId = response.headers.get("X-Correlation-Id") || "-";
@@ -279,125 +487,275 @@ async function sendValidationRequest() {
         try {
             responseData = await response.json();
         } catch {
-            responseData = { message: "La respuesta no contenía un cuerpo JSON." };
+            responseData = {
+                errorCode: response.status === 404 && useMultipart ? "ENDPOINT_PENDING_PHASE_2" : "NON_JSON_RESPONSE",
+                message: response.status === 404 && useMultipart
+                    ? "El endpoint /api/validations/with-file se habilitará en la Fase 2 del backend. Quita el archivo para validar solo los datos JSON."
+                    : "El servidor no devolvió un cuerpo JSON."
+            };
         }
 
         renderApiResponse(response.status, correlationId, elapsedMs, responseData);
     } catch (networkError) {
         renderNetworkFailure(networkError);
+    } finally {
+        btnValidate.disabled = false;
+        btnValidate.textContent = "Validar documento";
     }
 }
 
-/**
- * Renderiza en la columna derecha el resultado de validación o error técnico/protocolo devuelto por la API.
- * @param {number} statusCode Código de estado HTTP devuelto.
- * @param {string} correlationId Identificador de correlación de la petición.
- * @param {number} elapsedMs Tiempo de respuesta en milisegundos.
- * @param {Object} data Objeto JSON devuelto por Veridoc.API.
- */
 function renderApiResponse(statusCode, correlationId, elapsedMs, data) {
-    const httpMetaBar = document.getElementById("httpMetaBar");
+    document.getElementById("emptyResultState").classList.add("hidden");
+    document.getElementById("activeResultState").classList.remove("hidden");
+
     const httpStatusBadge = document.getElementById("httpStatusBadge");
-    const correlationIdText = document.getElementById("correlationIdText");
     const elapsedTimeText = document.getElementById("elapsedTimeText");
+    const correlationIdText = document.getElementById("correlationIdText");
     const resultCard = document.getElementById("resultSummaryCard");
+    const verdictBadge = document.getElementById("verdictBadge");
     const resultTitle = document.getElementById("resultTitle");
     const resultDesc = document.getElementById("resultDescription");
+
+    const forensicsCard = document.getElementById("forensicsCard");
     const errorsSection = document.getElementById("errorsSection");
     const errorsTableBody = document.getElementById("errorsTableBody");
     const errorCountText = document.getElementById("errorCountText");
+    const warningsSection = document.getElementById("warningsSection");
+    const warningsTableBody = document.getElementById("warningsTableBody");
+    const warningCountText = document.getElementById("warningCountText");
     const responseJsonViewer = document.getElementById("responseJsonViewer");
 
-    httpMetaBar.classList.remove("hidden");
-    httpStatusBadge.textContent = `${statusCode}`;
-    httpStatusBadge.className = `http-badge badge-${statusCode}`;
-    correlationIdText.textContent = data.correlationId || correlationId;
+    httpStatusBadge.textContent = `HTTP ${statusCode}`;
     elapsedTimeText.textContent = `${elapsedMs} ms`;
-
+    correlationIdText.textContent = data.correlationId || correlationId;
     responseJsonViewer.textContent = JSON.stringify(data, null, 2);
+
     errorsTableBody.innerHTML = "";
+    warningsTableBody.innerHTML = "";
+    forensicsCard.classList.add("hidden");
+    errorsSection.classList.add("hidden");
+    warningsSection.classList.add("hidden");
 
-    // Caso 1: Respuesta 200 OK de validación documental (ValidationResponseDto)
     if (statusCode === 200 && typeof data.isValid === "boolean") {
-        if (data.isValid) {
-            resultCard.className = "result-card result-valid";
-            resultTitle.textContent = "DOCUMENTO VÁLIDO — Cumple todas las reglas";
-            resultDesc.textContent = `El documento de tipo '${data.documentType}' superó satisfactoriamente todas las reglas en el backend.`;
-            errorsSection.classList.add("hidden");
-        } else {
-            const errors = Array.isArray(data.errors) ? data.errors : [];
-            resultCard.className = "result-card result-invalid";
-            resultTitle.textContent = "DOCUMENTO NO VÁLIDO — Incumplimiento de reglas";
-            resultDesc.textContent = `Se detectaron ${errors.length} error(es) o inconsistencia(s) al evaluar '${data.documentType || "desconocido"}'.`;
+        const errors = Array.isArray(data.errors) ? data.errors : [];
+        const warnings = Array.isArray(data.warnings) ? data.warnings : [];
 
+        if (data.isValid && warnings.length === 0) {
+            resultCard.className = "verdict-card state-valid";
+            verdictBadge.textContent = "Aprobado";
+            resultTitle.textContent = "Documento válido";
+            resultDesc.textContent = "Cumple todas las reglas configuradas sin hallazgos.";
+        } else if (data.isValid && warnings.length > 0) {
+            resultCard.className = "verdict-card state-warn";
+            verdictBadge.textContent = "Revisión sugerida";
+            resultTitle.textContent = "Válido con alertas forenses";
+            resultDesc.textContent = `Reglas de negocio aprobadas, pero se detectaron ${warnings.length} alerta(s) forense(s).`;
+        } else {
+            resultCard.className = "verdict-card state-invalid";
+            verdictBadge.textContent = "Rechazado";
+            resultTitle.textContent = "Documento no válido";
+            resultDesc.textContent = `Se detectaron ${errors.length} incumplimiento(s) en la evaluación.`;
+        }
+
+        // Renderizar bloque forense v2.0 solo si el servidor lo envía
+        if (data.forensics || typeof data.riskScore === "number") {
+            renderForensicsBlock(data.riskLevel, data.riskScore, data.forensics);
+        }
+
+        if (errors.length > 0) {
             errorCountText.textContent = String(errors.length);
             errorsSection.classList.remove("hidden");
+            renderFindingsRows(errors, errorsTableBody, true);
+        }
 
-            errors.forEach((err) => {
-                const tr = document.createElement("tr");
-
-                const tdField = document.createElement("td");
-                const codeField = document.createElement("code");
-                codeField.textContent = err.field || "-";
-                tdField.appendChild(codeField);
-
-                const tdCode = document.createElement("td");
-                const codeRule = document.createElement("code");
-                codeRule.textContent = err.code || "-";
-                tdCode.appendChild(codeRule);
-
-                const tdMsg = document.createElement("td");
-                tdMsg.textContent = err.message || "-";
-
-                tr.appendChild(tdField);
-                tr.appendChild(tdCode);
-                tr.appendChild(tdMsg);
-                errorsTableBody.appendChild(tr);
-
-                // Resaltar visualmente el campo correspondiente en el formulario si existe
-                const inputEl = document.getElementById(`field_${err.field}`);
-                if (inputEl) {
-                    inputEl.classList.add("input-invalid");
-                }
-            });
+        if (warnings.length > 0) {
+            warningCountText.textContent = String(warnings.length);
+            warningsSection.classList.remove("hidden");
+            renderFindingsRows(warnings, warningsTableBody, false);
         }
         return;
     }
 
-    // Caso 2: Error de protocolo o técnico controlado (400 Bad Request, 401 Unauthorized, 500 Internal Server Error)
-    errorsSection.classList.add("hidden");
-    resultCard.className = "result-card result-technical-error";
-    resultTitle.textContent = `Error HTTP ${statusCode} — ${data.errorCode || "ERROR_CONTROLADO"}`;
-    resultDesc.textContent = data.message || "La solicitud fue rechazada por formato inválido, autenticación o error técnico.";
+    // Error de protocolo / seguridad / técnico (400, 401, 413, 415, 429, 500)
+    resultCard.className = "verdict-card state-warn";
+    verdictBadge.textContent = data.errorCode || `HTTP ${statusCode}`;
+    resultTitle.textContent = "Solicitud no procesada";
+    resultDesc.textContent = data.message || "La solicitud fue rechazada por el servidor.";
 }
 
-/**
- * Muestra un mensaje claro cuando el navegador no puede conectarse con el servidor backend.
- * @param {Error} error Objeto de error de red.
- */
+function renderForensicsBlock(riskLevel, riskScore, forensics) {
+    const card = document.getElementById("forensicsCard");
+    const badge = document.getElementById("riskBadge");
+    const bar = document.getElementById("riskBarFill");
+    const softwareEl = document.getElementById("forensicSoftware");
+    const crossEl = document.getElementById("forensicCrossCheck");
+    const shaEl = document.getElementById("forensicSha256");
+
+    const score = typeof riskScore === "number" ? Math.max(0, Math.min(100, riskScore)) : 0;
+    const level = (riskLevel || "Low").toLowerCase();
+
+    const labels = { low: "Riesgo bajo", medium: "Riesgo medio", high: "Riesgo alto" };
+    badge.textContent = `${labels[level] || "Riesgo"} · ${score}/100`;
+    badge.className = `risk-badge risk-${level}`;
+
+    bar.style.width = `${score}%`;
+    bar.className = `risk-bar-fill ${level === "medium" ? "fill-medium" : level === "high" ? "fill-high" : ""}`;
+
+    softwareEl.textContent = forensics?.detectedSoftware || "Sin software de edición";
+    if (forensics && typeof forensics.crossCheckMatched === "boolean") {
+        crossEl.textContent = forensics.crossCheckMatched ? "Coincide" : "Discrepancia detectada";
+    } else if (forensics && (forensics.qrDecoded || forensics.mrzDecoded)) {
+        crossEl.textContent = "Decodificado";
+    } else {
+        crossEl.textContent = "No aplica";
+    }
+
+    shaEl.textContent = forensics?.fileSha256 || "—";
+    card.classList.remove("hidden");
+}
+
+function renderFindingsRows(items, tbody, highlightInputs) {
+    items.forEach((item) => {
+        const tr = document.createElement("tr");
+
+        const tdField = document.createElement("td");
+        const codeField = document.createElement("code");
+        codeField.textContent = item.field || "-";
+        tdField.appendChild(codeField);
+
+        const tdCode = document.createElement("td");
+        const codeRule = document.createElement("code");
+        codeRule.textContent = item.code || "-";
+        tdCode.appendChild(codeRule);
+
+        const tdMsg = document.createElement("td");
+        tdMsg.textContent = item.message || "-";
+
+        tr.appendChild(tdField);
+        tr.appendChild(tdCode);
+        tr.appendChild(tdMsg);
+        tbody.appendChild(tr);
+
+        if (highlightInputs && item.field) {
+            const inputEl = document.getElementById(`field_${item.field}`);
+            if (inputEl) inputEl.classList.add("input-invalid");
+        }
+    });
+}
+
 function renderNetworkFailure(error) {
-    const resultCard = document.getElementById("resultSummaryCard");
-    const resultTitle = document.getElementById("resultTitle");
-    const resultDesc = document.getElementById("resultDescription");
-    const errorsSection = document.getElementById("errorsSection");
+    document.getElementById("emptyResultState").classList.add("hidden");
+    document.getElementById("activeResultState").classList.remove("hidden");
+    document.getElementById("forensicsCard").classList.add("hidden");
+    document.getElementById("errorsSection").classList.add("hidden");
+    document.getElementById("warningsSection").classList.add("hidden");
 
-    errorsSection.classList.add("hidden");
-    resultCard.className = "result-card result-technical-error";
-    resultTitle.textContent = "No se pudo conectar con Veridoc.API";
-    resultDesc.textContent = `Verifique que el proyecto Veridoc.API esté en ejecución en ${getCleanApiBaseUrl()}. Detalle: ${error.message}`;
+    const resultCard = document.getElementById("resultSummaryCard");
+    resultCard.className = "verdict-card state-invalid";
+    document.getElementById("verdictBadge").textContent = "Sin conexión";
+    document.getElementById("httpStatusBadge").textContent = "Red";
+    document.getElementById("elapsedTimeText").textContent = "—";
+    document.getElementById("correlationIdText").textContent = "—";
+    document.getElementById("resultTitle").textContent = "No se pudo conectar con VeriDoc API";
+    document.getElementById("resultDescription").textContent = `Verifica que el servidor esté ejecutándose en ${getCleanApiBaseUrl()}. (${error.message})`;
+    document.getElementById("responseJsonViewer").textContent = "{}";
 }
 
-/**
- * Consulta GET /api/validations/document-types y muestra el catálogo de reglas configuradas en el backend.
- */
-async function loadRulesCatalog() {
-    const auxPanel = document.getElementById("auxiliaryPanel");
-    const auxTitle = document.getElementById("auxiliaryTitle");
-    const auxContent = document.getElementById("auxiliaryContent");
+// ============================================================================
+// Vistas Secundarias: Historial y Catálogo de Reglas
+// ============================================================================
 
-    auxPanel.classList.remove("hidden");
-    auxTitle.textContent = "Catálogo de Tipos Documentales y Reglas (GET /api/validations/document-types)";
-    auxContent.textContent = "Cargando catálogo desde Veridoc.API...";
+async function loadValidationHistory() {
+    const container = document.getElementById("historyContent");
+    container.innerHTML = '<p class="empty-note">Cargando historial...</p>';
+
+    try {
+        const response = await fetch(`${getCleanApiBaseUrl()}/api/validations/history?limit=20`, {
+            headers: { "X-Api-Key": apiKeyInput.value.trim() }
+        });
+        const data = await response.json();
+
+        if (!response.ok) {
+            container.innerHTML = "";
+            const p = document.createElement("p");
+            p.className = "empty-note";
+            p.textContent = data.message || `Error HTTP ${response.status}`;
+            container.appendChild(p);
+            return;
+        }
+
+        if (!Array.isArray(data) || data.length === 0) {
+            container.innerHTML = '<p class="empty-note">Aún no hay validaciones registradas.</p>';
+            return;
+        }
+
+        const tableBox = document.createElement("div");
+        tableBox.className = "table-box";
+        const table = document.createElement("table");
+        table.className = "clean-table";
+
+        table.innerHTML = `
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Documento</th>
+                    <th>Estado</th>
+                    <th>Errores</th>
+                    <th>Fecha UTC</th>
+                    <th>Correlation ID</th>
+                </tr>
+            </thead>
+        `;
+
+        const tbody = document.createElement("tbody");
+        data.forEach((item) => {
+            const tr = document.createElement("tr");
+
+            const tdId = document.createElement("td");
+            tdId.textContent = `#${item.id}`;
+
+            const tdType = document.createElement("td");
+            const typeCode = document.createElement("code");
+            typeCode.textContent = item.documentType;
+            tdType.appendChild(typeCode);
+
+            const tdStatus = document.createElement("td");
+            const badge = document.createElement("span");
+            badge.className = `status-tag ${item.isValid ? "tag-ok" : "tag-err"}`;
+            badge.textContent = item.isValid ? "Válido" : "Inválido";
+            tdStatus.appendChild(badge);
+
+            const tdCount = document.createElement("td");
+            tdCount.textContent = String(item.errorCount ?? 0);
+
+            const tdDate = document.createElement("td");
+            tdDate.textContent = new Date(item.validatedAtUtc).toLocaleString();
+
+            const tdCorr = document.createElement("td");
+            const corrCode = document.createElement("code");
+            corrCode.textContent = item.correlationId;
+            tdCorr.appendChild(corrCode);
+
+            tr.append(tdId, tdType, tdStatus, tdCount, tdDate, tdCorr);
+            tbody.appendChild(tr);
+        });
+
+        table.appendChild(tbody);
+        tableBox.appendChild(table);
+        container.innerHTML = "";
+        container.appendChild(tableBox);
+    } catch (err) {
+        container.innerHTML = "";
+        const p = document.createElement("p");
+        p.className = "empty-note";
+        p.textContent = `No se pudo consultar el historial: ${err.message}`;
+        container.appendChild(p);
+    }
+}
+
+async function loadRulesCatalog() {
+    const container = document.getElementById("catalogContent");
+    container.innerHTML = '<p class="empty-note">Cargando catálogo de reglas...</p>';
 
     try {
         const response = await fetch(`${getCleanApiBaseUrl()}/api/validations/document-types`, {
@@ -406,118 +764,137 @@ async function loadRulesCatalog() {
         const data = await response.json();
 
         if (!response.ok) {
-            auxContent.textContent = data.message || `Error HTTP ${response.status}`;
+            container.innerHTML = "";
+            const p = document.createElement("p");
+            p.className = "empty-note";
+            p.textContent = data.message || `Error HTTP ${response.status}`;
+            container.appendChild(p);
             return;
         }
 
-        auxContent.innerHTML = "";
+        const grid = document.createElement("div");
+        grid.className = "rules-grid";
+
         data.forEach((docType) => {
             const card = document.createElement("div");
-            card.className = "aux-card";
+            card.className = "rule-group-card";
 
-            const title = document.createElement("strong");
-            title.textContent = `${docType.displayName} (${docType.documentType}) — ${docType.rules.length} reglas:`;
+            const title = document.createElement("h3");
+            title.textContent = `${docType.displayName} (${docType.rules.length} reglas)`;
             card.appendChild(title);
 
             const ul = document.createElement("ul");
-            ul.style.marginTop = "0.4rem";
-            ul.style.paddingLeft = "1.2rem";
+            ul.className = "rule-list";
 
             docType.rules.forEach((rule) => {
                 const li = document.createElement("li");
                 const code = document.createElement("code");
                 code.textContent = rule.code;
-                li.appendChild(code);
-                li.appendChild(document.createTextNode(`: ${rule.description}`));
+                const desc = document.createElement("p");
+                desc.textContent = rule.description;
+                li.append(code, desc);
                 ul.appendChild(li);
             });
 
             card.appendChild(ul);
-            auxContent.appendChild(card);
+            grid.appendChild(card);
         });
+
+        container.innerHTML = "";
+        container.appendChild(grid);
     } catch (err) {
-        auxContent.textContent = `No se pudo consultar el catálogo: ${err.message}`;
-    }
-}
-
-/**
- * Consulta GET /api/validations/history y muestra el historial de auditoría almacenado en PostgreSQL.
- */
-async function loadValidationHistory() {
-    const auxPanel = document.getElementById("auxiliaryPanel");
-    const auxTitle = document.getElementById("auxiliaryTitle");
-    const auxContent = document.getElementById("auxiliaryContent");
-
-    auxPanel.classList.remove("hidden");
-    auxTitle.textContent = "Historial Reciente en PostgreSQL (GET /api/validations/history)";
-    auxContent.textContent = "Consultando PostgreSQL...";
-
-    try {
-        const response = await fetch(`${getCleanApiBaseUrl()}/api/validations/history?limit=10`, {
-            headers: { "X-Api-Key": apiKeyInput.value.trim() }
-        });
-        const data = await response.json();
-
-        if (!response.ok) {
-            auxContent.textContent = `${data.errorCode || "Error"}: ${data.message || "PostgreSQL no disponible."}`;
-            return;
-        }
-
-        if (!Array.isArray(data) || data.length === 0) {
-            auxContent.textContent = "No hay validaciones registradas aún en PostgreSQL.";
-            return;
-        }
-
-        auxContent.innerHTML = "";
-        data.forEach((item) => {
-            const card = document.createElement("div");
-            card.className = "aux-card";
-            const statusText = item.isValid ? "VÁLIDO" : `INVÁLIDO (${item.errorCount} errores)`;
-            card.textContent = `#${item.id} | Tipo: ${item.documentType} | Resultado: ${statusText} | Fecha UTC: ${item.validatedAtUtc} | CorrelationId: ${item.correlationId}`;
-            auxContent.appendChild(card);
-        });
-    } catch (err) {
-        auxContent.textContent = `Error de red al consultar historial: ${err.message}`;
+        container.innerHTML = "";
+        const p = document.createElement("p");
+        p.className = "empty-note";
+        p.textContent = `No se pudo cargar el catálogo: ${err.message}`;
+        container.appendChild(p);
     }
 }
 
 // ============================================================================
-// Inicialización de Eventos al cargar la página
+// Inicialización
 // ============================================================================
+
 document.addEventListener("DOMContentLoaded", () => {
-    // Cargar inicialmente el caso de Cédula Válida
-    renderFormFields("cedula_identidad", PRESET_CASES.cedula_valida.document);
+    selectDocumentType("cedula_identidad");
+    bindDropzone("front");
+    bindDropzone("back");
+    bindDropzone("invoice");
+    checkApiHealth();
 
-    documentTypeSelect.addEventListener("change", () => {
-        clearFieldErrorHighlights();
-        renderFormFields(documentTypeSelect.value);
+    // Navegación principal
+    document.querySelectorAll(".nav-tab").forEach((btn) => {
+        btn.addEventListener("click", () => switchMainView(btn.dataset.view));
     });
 
+    // Selector de tipo de documento
+    document.querySelectorAll(".seg-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            clearFieldErrorHighlights();
+            selectDocumentType(btn.dataset.docType);
+        });
+    });
+
+    // Pestañas Formulario / JSON
     tabFormMode.addEventListener("click", () => switchEditMode("form"));
     tabJsonMode.addEventListener("click", () => switchEditMode("json"));
 
-    document.querySelectorAll(".btn-preset").forEach((btn) => {
-        btn.addEventListener("click", () => {
-            clearFieldErrorHighlights();
-            const presetKey = btn.getAttribute("data-preset");
+    // Menú discreto de ejemplos rápidos
+    presetSelect.addEventListener("change", () => {
+        const key = presetSelect.value;
+        presetSelect.value = "";
+        if (!key) return;
 
-            if (presetKey === "json_malformado") {
-                switchEditMode("json");
-                rawJsonTextarea.value = '{\n  "documentType": "cedula_identidad",\n  "document": {\n    "numeroCedula": "8-888-8888"\n  /* JSON ROTO SIN CIERRE */';
-                return;
-            }
+        clearFieldErrorHighlights();
+        if (key === "json_malformado") {
+            switchEditMode("json");
+            rawJsonTextarea.value = '{\n  "documentType": "cedula_identidad",\n  "document": {\n    "numeroCedula": "8-888-8888"\n  /* JSON sin cierre */';
+            return;
+        }
 
-            const preset = PRESET_CASES[presetKey];
-            if (preset) {
-                documentTypeSelect.value = preset.documentType;
-                switchEditMode("form");
-                renderFormFields(preset.documentType, preset.document);
-            }
-        });
+        const preset = PRESET_CASES[key];
+        if (preset) {
+            selectDocumentType(preset.documentType, preset.document);
+            switchEditMode("form");
+        }
     });
 
+    // Botón limpiar
+    document.getElementById("btnClearForm").addEventListener("click", () => {
+        clearFieldErrorHighlights();
+        showFileError("");
+        clearFileSlot("front");
+        clearFileSlot("back");
+        clearFileSlot("invoice");
+        renderFormFields(currentDocType, {});
+        document.getElementById("emptyResultState").classList.remove("hidden");
+        document.getElementById("activeResultState").classList.add("hidden");
+    });
+
+    // Popover de configuración API
+    btnToggleSettings.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const isOpen = !settingsPopover.classList.contains("hidden");
+        settingsPopover.classList.toggle("hidden", isOpen);
+        btnToggleSettings.setAttribute("aria-expanded", String(!isOpen));
+    });
+
+    document.getElementById("btnCloseSettings").addEventListener("click", () => {
+        settingsPopover.classList.add("hidden");
+        btnToggleSettings.setAttribute("aria-expanded", "false");
+        checkApiHealth();
+    });
+
+    document.addEventListener("click", (e) => {
+        if (!settingsPopover.classList.contains("hidden") && !e.target.closest(".settings-anchor")) {
+            settingsPopover.classList.add("hidden");
+            btnToggleSettings.setAttribute("aria-expanded", "false");
+        }
+    });
+
+    // Acciones
     document.getElementById("btnCheckHealth").addEventListener("click", checkApiHealth);
-    document.getElementById("btnValidate").addEventListener("click", sendValidationRequest);
-    document.getElementById("btnLoadCatalog").addEventListener("click", loadRulesCatalog);
-    document.getElementById("btnLoadHistory").addEventListener("click", loadValidationHistory);
+    btnValidate.addEventListener("click", sendValidationRequest);
+    document.getElementById("btnRefreshHistory").addEventListener("click", loadValidationHistory);
+    document.getElementById("btnRefreshCatalog").addEventListener("click", loadRulesCatalog);
 });

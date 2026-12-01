@@ -3,146 +3,326 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src http://localhost:* https://localhost:*; style-src 'self' 'unsafe-inline'; script-src 'self';" />
-    <title>Veridoc — Cliente de Demostración de API</title>
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src http://localhost:* https://localhost:*; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+    <title>VeriDoc — Validación Documental</title>
     <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-    <!-- Encabezado principal del cliente desacoplado -->
-    <header class="app-header">
-        <div class="container header-content">
-            <div>
-                <span class="badge-pill">Cliente Externo Desacoplado</span>
-                <h1>Veridoc API — Consola de Demostración</h1>
-                <p class="subtitle">
-                    Interfaz ligera para enviar documentos JSON a <code>Veridoc.API</code> y visualizar resultados de validación sin lógica de negocio en el frontend.
-                </p>
+    <!-- Barra superior limpia y minimalista -->
+    <header class="topbar">
+        <div class="topbar-inner">
+            <div class="brand">
+                <div class="brand-mark" aria-hidden="true">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                        <path d="m9 12 2 2 4-4"></path>
+                    </svg>
+                </div>
+                <span class="brand-name">VeriDoc</span>
             </div>
-            <div class="health-box">
-                <span id="healthIndicator" class="status-dot dot-neutral"></span>
-                <span id="healthText">Estado API: Sin verificar</span>
-                <button type="button" id="btnCheckHealth" class="btn btn-outline btn-sm">Verificar /api/health</button>
+
+            <nav class="nav-tabs" aria-label="Navegación principal">
+                <button type="button" class="nav-tab active" data-view="validate">Validar</button>
+                <button type="button" class="nav-tab" data-view="history">Historial</button>
+                <button type="button" class="nav-tab" data-view="rules">Reglas</button>
+            </nav>
+
+            <div class="topbar-actions">
+                <button type="button" id="btnCheckHealth" class="status-pill" title="Clic para comprobar conexión con la API">
+                    <span id="healthIndicator" class="status-dot dot-neutral"></span>
+                    <span id="healthText">Verificando...</span>
+                </button>
+
+                <div class="settings-anchor">
+                    <button type="button" id="btnToggleSettings" class="icon-btn" aria-expanded="false" aria-controls="settingsPopover" title="Configuración de conexión API">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="12" cy="12" r="3"></circle>
+                            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                        </svg>
+                    </button>
+
+                    <!-- Panel desplegable de conexión API (oculto por defecto para cero ruido visual) -->
+                    <div id="settingsPopover" class="settings-popover hidden" role="dialog" aria-label="Configuración de API">
+                        <div class="popover-header">
+                            <strong>Conexión API</strong>
+                            <button type="button" id="btnCloseSettings" class="text-btn">Listo</button>
+                        </div>
+                        <div class="field">
+                            <label for="apiBaseUrl">URL del servidor</label>
+                            <input type="url" id="apiBaseUrl" value="http://localhost:5197" placeholder="http://localhost:5197" />
+                        </div>
+                        <div class="field">
+                            <label for="apiKeyInput">Clave API (X-Api-Key)</label>
+                            <input type="password" id="apiKeyInput" value="veridoc-dev-key-2026" placeholder="Ingrese su API Key" autocomplete="off" />
+                        </div>
+                    </div>
+                </div>
             </div>
         </div>
     </header>
 
-    <main class="container main-grid">
-        <!-- Columna Izquierda: Configuración de conexión, selección de documento y entrada de datos -->
-        <section class="panel">
-            <h2>1. Conexión con Veridoc API</h2>
-            <div class="form-row two-cols">
-                <div class="form-group">
-                    <label for="apiBaseUrl">URL Base de la API</label>
-                    <input type="url" id="apiBaseUrl" value="http://localhost:5197" placeholder="http://localhost:5197" />
-                    <small class="help-text">Perfiles Visual Studio: <code>http://localhost:5197</code> o <code>https://localhost:7077</code></small>
+    <main class="shell">
+        <!-- ================================================================
+             VISTA 1: VALIDAR DOCUMENTO (ESPACIO PRINCIPAL)
+             ================================================================ -->
+        <section id="viewValidate" class="view-section">
+            <div class="workspace-grid">
+                <!-- Columna Izquierda: Documento y Carga de Archivos -->
+                <div class="card">
+                    <div class="card-header">
+                        <div class="segmented" role="tablist" aria-label="Tipo de documento">
+                            <button type="button" class="seg-btn active" data-doc-type="cedula_identidad" role="tab" aria-selected="true">
+                                Cédula de Identidad
+                            </button>
+                            <button type="button" class="seg-btn" data-doc-type="factura_comercial" role="tab" aria-selected="false">
+                                Factura Comercial
+                            </button>
+                        </div>
+
+                        <!-- Selector discreto de ejemplos rápidos -->
+                        <div class="preset-menu-wrap">
+                            <select id="presetSelect" class="compact-select" aria-label="Cargar caso de ejemplo">
+                                <option value="">Cargar ejemplo...</option>
+                                <option value="cedula_valida">Cédula válida</option>
+                                <option value="cedula_invalida">Cédula con errores</option>
+                                <option value="factura_valida">Factura válida (7%)</option>
+                                <option value="factura_invalida">Factura con errores</option>
+                                <option value="json_malformado">JSON mal formado (400)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- Bloque de Carga de Archivos (Drag & Drop) -->
+                    <div class="upload-section">
+                        <div class="section-row">
+                            <span class="section-label">Archivo del documento</span>
+                            <span class="section-hint">PDF, JPG o PNG · Máx. 10 MB</span>
+                        </div>
+
+                        <!-- Ranuras para Cédula (Anverso + Reverso) -->
+                        <div id="cedulaUploadGrid" class="upload-grid two-slots">
+                            <div class="dropzone" id="dropzoneFront" data-slot="front" tabindex="0" role="button" aria-label="Subir anverso de la cédula">
+                                <input type="file" id="fileInputFront" class="file-input-hidden" accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf" />
+                                <div class="dropzone-empty" id="emptyFront">
+                                    <svg class="upload-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                        <polyline points="17 8 12 3 7 8"></polyline>
+                                        <line x1="12" y1="3" x2="12" y2="15"></line>
+                                    </svg>
+                                    <span class="dropzone-title">Anverso (Frente)</span>
+                                    <span class="dropzone-sub">Arrastra o haz clic</span>
+                                </div>
+                                <div class="dropzone-preview hidden" id="previewFront"></div>
+                            </div>
+
+                            <div class="dropzone" id="dropzoneBack" data-slot="back" tabindex="0" role="button" aria-label="Subir reverso de la cédula (QR y MRZ)">
+                                <input type="file" id="fileInputBack" class="file-input-hidden" accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf" />
+                                <div class="dropzone-empty" id="emptyBack">
+                                    <svg class="upload-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                        <rect x="3" y="3" width="7" height="7"></rect>
+                                        <rect x="14" y="3" width="7" height="7"></rect>
+                                        <rect x="3" y="14" width="7" height="7"></rect>
+                                        <path d="M14 14h3v3h-3zM19 19h2v2h-2zM14 19h2v2h-2zM19 14h2v2h-2z"></path>
+                                    </svg>
+                                    <span class="dropzone-title">Reverso (QR / MRZ)</span>
+                                    <span class="dropzone-sub">Opcional · Cruce trasero</span>
+                                </div>
+                                <div class="dropzone-preview hidden" id="previewBack"></div>
+                            </div>
+                        </div>
+
+                        <!-- Ranura única para Factura Comercial -->
+                        <div id="facturaUploadGrid" class="upload-grid one-slot hidden">
+                            <div class="dropzone dropzone-wide" id="dropzoneInvoice" data-slot="invoice" tabindex="0" role="button" aria-label="Subir archivo de factura comercial">
+                                <input type="file" id="fileInputInvoice" class="file-input-hidden" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" />
+                                <div class="dropzone-empty" id="emptyInvoice">
+                                    <svg class="upload-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                                        <polyline points="14 2 14 8 20 8"></polyline>
+                                        <line x1="12" y1="18" x2="12" y2="12"></line>
+                                        <polyline points="9 15 12 12 15 15"></polyline>
+                                    </svg>
+                                    <span class="dropzone-title">Arrastra la factura electrónica (PDF o imagen)</span>
+                                    <span class="dropzone-sub">O haz clic para seleccionar desde tu equipo</span>
+                                </div>
+                                <div class="dropzone-preview hidden" id="previewInvoice"></div>
+                            </div>
+                        </div>
+
+                        <p id="fileValidationMsg" class="inline-alert hidden" role="alert"></p>
+                    </div>
+
+                    <!-- Separador sutil + Selector Formulario / JSON -->
+                    <div class="data-section">
+                        <div class="section-row">
+                            <span class="section-label">Datos estructurados</span>
+                            <div class="inline-tabs" role="tablist">
+                                <button type="button" id="tabFormMode" class="inline-tab active" role="tab" aria-selected="true">Formulario</button>
+                                <button type="button" id="tabJsonMode" class="inline-tab" role="tab" aria-selected="false">JSON</button>
+                            </div>
+                        </div>
+
+                        <div id="dynamicFormContainer" class="fields-grid"></div>
+
+                        <div id="rawJsonContainer" class="hidden">
+                            <textarea id="rawJsonTextarea" class="json-editor" rows="11" spellcheck="false" aria-label="Editor JSON de solicitud"></textarea>
+                        </div>
+                    </div>
+
+                    <!-- Acción principal única y clara -->
+                    <div class="card-footer">
+                        <button type="button" id="btnValidate" class="btn-primary">
+                            Validar documento
+                        </button>
+                        <button type="button" id="btnClearForm" class="btn-ghost">
+                            Limpiar
+                        </button>
+                    </div>
                 </div>
-                <div class="form-group">
-                    <label for="apiKeyInput">Cabecera <code>X-Api-Key</code></label>
-                    <input type="password" id="apiKeyInput" value="veridoc-dev-key-2026" placeholder="Ingrese la X-Api-Key" autocomplete="off" />
-                    <small class="help-text">Enmascarada contra exposición visual. Bórrela para probar <code>401 Unauthorized</code>.</small>
+
+                <!-- Columna Derecha: Diagnóstico Limpio -->
+                <div class="card result-panel">
+                    <!-- Estado inicial vacío -->
+                    <div id="emptyResultState" class="empty-state">
+                        <div class="empty-icon" aria-hidden="true">
+                            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                                <path d="m9 12 2 2 4-4"></path>
+                            </svg>
+                        </div>
+                        <h2>Listo para analizar</h2>
+                        <p>Adjunta un archivo o completa los datos del documento y presiona <strong>Validar documento</strong>.</p>
+                    </div>
+
+                    <!-- Estado con resultado -->
+                    <div id="activeResultState" class="result-content hidden">
+                        <!-- Veredicto principal -->
+                        <div id="resultSummaryCard" class="verdict-card">
+                            <div class="verdict-head">
+                                <span id="verdictBadge" class="verdict-badge">—</span>
+                                <div class="meta-chips">
+                                    <span id="httpStatusBadge" class="meta-chip">200</span>
+                                    <span id="elapsedTimeText" class="meta-chip">0 ms</span>
+                                </div>
+                            </div>
+                            <h2 id="resultTitle">—</h2>
+                            <p id="resultDescription"></p>
+                            <div class="correlation-line">
+                                <span>ID de trazabilidad:</span>
+                                <code id="correlationIdText">-</code>
+                            </div>
+                        </div>
+
+                        <!-- Panel Forense y Riesgo (aparece cuando el backend envía forensics/riskScore v2.0) -->
+                        <div id="forensicsCard" class="forensics-card hidden">
+                            <div class="forensics-head">
+                                <span class="section-label">Análisis forense y riesgo</span>
+                                <span id="riskBadge" class="risk-badge risk-low">Riesgo bajo · 0/100</span>
+                            </div>
+                            <div class="risk-bar-track">
+                                <div id="riskBarFill" class="risk-bar-fill"></div>
+                            </div>
+                            <div class="forensics-grid">
+                                <div class="forensic-item">
+                                    <span class="forensic-k">Software detectado</span>
+                                    <span id="forensicSoftware" class="forensic-v">Ninguno</span>
+                                </div>
+                                <div class="forensic-item">
+                                    <span class="forensic-k">Cruce QR / MRZ</span>
+                                    <span id="forensicCrossCheck" class="forensic-v">No aplica</span>
+                                </div>
+                                <div class="forensic-item full-span">
+                                    <span class="forensic-k">Huella SHA-256</span>
+                                    <code id="forensicSha256" class="forensic-hash">—</code>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Tabla de Errores de Regla -->
+                        <div id="errorsSection" class="findings-block hidden">
+                            <div class="findings-head">
+                                <h3>Errores de validación</h3>
+                                <span id="errorCountText" class="count-pill count-error">0</span>
+                            </div>
+                            <div class="table-box">
+                                <table class="clean-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Campo</th>
+                                            <th>Regla</th>
+                                            <th>Detalle</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="errorsTableBody"></tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <!-- Tabla de Alertas Forenses (Warnings) -->
+                        <div id="warningsSection" class="findings-block hidden">
+                            <div class="findings-head">
+                                <h3>Alertas forenses</h3>
+                                <span id="warningCountText" class="count-pill count-warn">0</span>
+                            </div>
+                            <div class="table-box">
+                                <table class="clean-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Origen</th>
+                                            <th>Código</th>
+                                            <th>Detalle</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="warningsTableBody"></tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <!-- JSON técnico colapsable (cerrado por defecto para mantener la vista limpia) -->
+                        <details class="json-disclosure">
+                            <summary>Inspeccionar respuesta JSON</summary>
+                            <pre id="responseJsonViewer"></pre>
+                        </details>
+                    </div>
                 </div>
-            </div>
-
-            <hr class="divider" />
-
-            <h2>2. Selección de Documento y Casos de Prueba</h2>
-            <div class="form-group">
-                <label for="documentTypeSelect">Tipo de Documento (<code>documentType</code>)</label>
-                <select id="documentTypeSelect">
-                    <option value="cedula_identidad">Cédula de Identidad / Datos Personales (cedula_identidad)</option>
-                    <option value="factura_comercial">Factura Comercial (factura_comercial)</option>
-                    <option value="pasaporte">Tipo No Soportado — Prueba de Guardarraíl (pasaporte)</option>
-                </select>
-            </div>
-
-            <div class="presets-bar">
-                <span class="presets-label">Cargar caso de ejemplo (Ficticio):</span>
-                <div class="preset-buttons">
-                    <button type="button" class="btn btn-preset" data-preset="cedula_valida">Cédula Válida</button>
-                    <button type="button" class="btn btn-preset btn-preset-warn" data-preset="cedula_invalida">Cédula Inválida</button>
-                    <button type="button" class="btn btn-preset" data-preset="factura_valida">Factura Válida (7%)</button>
-                    <button type="button" class="btn btn-preset btn-preset-warn" data-preset="factura_invalida">Factura Inválida</button>
-                    <button type="button" class="btn btn-preset btn-preset-err" data-preset="json_malformado">JSON Mal Formado (400)</button>
-                </div>
-            </div>
-
-            <!-- Pestañas de modo de captura: Formulario vs JSON crudo -->
-            <div class="mode-tabs">
-                <button type="button" id="tabFormMode" class="tab-btn active">Formulario de Campos</button>
-                <button type="button" id="tabJsonMode" class="tab-btn">Editor JSON Directo (Payload HTTP)</button>
-            </div>
-
-            <!-- Contenedor dinámico de campos generados según el tipo de documento -->
-            <div id="dynamicFormContainer" class="dynamic-form"></div>
-
-            <!-- Editor JSON crudo para inspeccionar o enviar JSON mal formado en pruebas -->
-            <div id="rawJsonContainer" class="hidden">
-                <div class="form-group">
-                    <label for="rawJsonTextarea">Cuerpo JSON que se enviará a <code>POST /api/validations</code></label>
-                    <textarea id="rawJsonTextarea" rows="13" spellcheck="false"></textarea>
-                </div>
-            </div>
-
-            <div class="actions-bar">
-                <button type="button" id="btnValidate" class="btn btn-primary">Enviar a Veridoc API y Validar</button>
-                <button type="button" id="btnLoadCatalog" class="btn btn-outline">Ver Catálogo de Reglas</button>
-                <button type="button" id="btnLoadHistory" class="btn btn-outline">Historial PostgreSQL</button>
             </div>
         </section>
 
-        <!-- Columna Derecha: Visualización del Resultado y Errores por Campo -->
-        <section class="panel">
-            <h2>3. Respuesta de Veridoc API</h2>
-
-            <!-- Metadatos HTTP de la respuesta -->
-            <div id="httpMetaBar" class="http-meta hidden">
-                <div><strong>Estado HTTP:</strong> <span id="httpStatusBadge" class="http-badge">-</span></div>
-                <div><strong>Correlation ID:</strong> <code id="correlationIdText">-</code></div>
-                <div><strong>Tiempo:</strong> <span id="elapsedTimeText">-</span></div>
-            </div>
-
-            <!-- Tarjeta principal de estado de validación -->
-            <div id="resultSummaryCard" class="result-card result-idle">
-                <h3 id="resultTitle">Esperando envío de documento...</h3>
-                <p id="resultDescription">Seleccione un caso de prueba o complete los campos y presione <strong>"Enviar a Veridoc API y Validar"</strong>.</p>
-            </div>
-
-            <!-- Tabla de errores e inconsistencias detectados por el motor de reglas -->
-            <div id="errorsSection" class="hidden">
-                <h3>Campos con Errores o Inconsistencias (<span id="errorCountText">0</span>)</h3>
-                <div class="table-wrapper">
-                    <table class="errors-table">
-                        <thead>
-                            <tr>
-                                <th>Campo</th>
-                                <th>Código de Regla</th>
-                                <th>Mensaje del Backend</th>
-                            </tr>
-                        </thead>
-                        <tbody id="errorsTableBody"></tbody>
-                    </table>
+        <!-- ================================================================
+             VISTA 2: HISTORIAL DE VALIDACIONES (POSTGRESQL)
+             ================================================================ -->
+        <section id="viewHistory" class="view-section hidden">
+            <div class="card">
+                <div class="view-header">
+                    <div>
+                        <h2>Historial de auditoría</h2>
+                        <p class="view-sub">Registros recientes en PostgreSQL sin almacenar datos personales ni archivos.</p>
+                    </div>
+                    <button type="button" id="btnRefreshHistory" class="btn-secondary">Actualizar</button>
                 </div>
+                <div id="historyContent" class="view-body"></div>
             </div>
+        </section>
 
-            <!-- Panel desplegable con el JSON exacto recibido del backend -->
-            <div class="raw-response-block">
-                <h3>JSON Devuelto por el Servidor</h3>
-                <pre id="responseJsonViewer">{ "//": "Aquí se mostrará la respuesta JSON exacta de Veridoc.API" }</pre>
-            </div>
-
-            <!-- Sección auxiliar para mostrar el Catálogo de Reglas o el Historial de PostgreSQL -->
-            <div id="auxiliaryPanel" class="aux-panel hidden">
-                <h3 id="auxiliaryTitle">Información Adicional</h3>
-                <div id="auxiliaryContent"></div>
+        <!-- ================================================================
+             VISTA 3: CATÁLOGO DE REGLAS ACTIVAS
+             ================================================================ -->
+        <section id="viewRules" class="view-section hidden">
+            <div class="card">
+                <div class="view-header">
+                    <div>
+                        <h2>Catálogo de reglas</h2>
+                        <p class="view-sub">Reglas activas expuestas por el motor de validación del servidor.</p>
+                    </div>
+                    <button type="button" id="btnRefreshCatalog" class="btn-secondary">Actualizar</button>
+                </div>
+                <div id="catalogContent" class="view-body"></div>
             </div>
         </section>
     </main>
 
-    <footer class="container app-footer">
-        <p>
-            <strong>Guardarraíl Funcional:</strong> Veridoc solo comprueba las condiciones expresadas en las reglas implementadas en el backend.
-            No certifica autenticidad legal ni toma decisiones financieras. Datos de prueba 100 % ficticios (Ley 81 de 2019).
-        </p>
+    <footer class="footer">
+        VeriDoc · Validación determinista basada en reglas · Procesamiento en memoria (Ley 81 de 2019)
     </footer>
 
     <script src="app.js"></script>
