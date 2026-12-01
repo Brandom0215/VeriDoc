@@ -45,9 +45,11 @@ public class FileForensicsService : IFileForensicsService
 
     private readonly IFingerprintService _fingerprintService;
     private readonly IDocumentFingerprintStore? _fingerprintStore;
+    private readonly IMalwareScannerService? _malwareScanner;
     private readonly ILogger<FileForensicsService> _logger;
     private readonly string[] _highRiskSoftware;
     private readonly string[] _mediumRiskSoftware;
+    private readonly bool _failClosedOnScannerError;
     private readonly PerceptualHash _perceptualHash = new();
 
     /// <summary>
@@ -57,17 +59,20 @@ public class FileForensicsService : IFileForensicsService
         IFingerprintService fingerprintService,
         ILogger<FileForensicsService> logger,
         IDocumentFingerprintStore? fingerprintStore = null,
-        IConfiguration? configuration = null)
+        IConfiguration? configuration = null,
+        IMalwareScannerService? malwareScanner = null)
     {
         _fingerprintService = fingerprintService;
         _logger = logger;
         _fingerprintStore = fingerprintStore;
+        _malwareScanner = malwareScanner;
 
         string[]? configuredHigh = configuration?.GetSection("Forensics:HighRiskSoftware").Get<string[]>();
         string[]? configuredMedium = configuration?.GetSection("Forensics:MediumRiskSoftware").Get<string[]>();
 
         _highRiskSoftware = configuredHigh is { Length: > 0 } ? configuredHigh : DefaultHighRiskSoftware;
         _mediumRiskSoftware = configuredMedium is { Length: > 0 } ? configuredMedium : DefaultMediumRiskSoftware;
+        _failClosedOnScannerError = configuration?.GetValue("MalwareScanning:FailClosed", false) ?? false;
     }
 
     /// <inheritdoc />
@@ -104,6 +109,8 @@ public class FileForensicsService : IFileForensicsService
 
         string? backSha256 = null;
         string? detectedSoftware = primaryOutcome.DetectedSoftware;
+        string? malwareStatus = primaryOutcome.MalwareScanStatus;
+        string? malwareProvider = primaryOutcome.MalwareScanProvider;
 
         if (backFile is not null)
         {
@@ -136,6 +143,12 @@ public class FileForensicsService : IFileForensicsService
             {
                 detectedSoftware = backOutcome.DetectedSoftware;
             }
+
+            if (string.Equals(backOutcome.MalwareScanStatus, "Malicious", StringComparison.OrdinalIgnoreCase))
+            {
+                malwareStatus = "Malicious";
+                malwareProvider = backOutcome.MalwareScanProvider;
+            }
         }
 
         int clampedRiskScore = Math.Clamp(riskScore, 0, 100);
@@ -153,7 +166,9 @@ public class FileForensicsService : IFileForensicsService
                 DetectedSoftware = detectedSoftware,
                 QrDecoded = false,
                 MrzDecoded = false,
-                CrossCheckMatched = null
+                CrossCheckMatched = null,
+                MalwareScanStatus = malwareStatus,
+                MalwareScanProvider = malwareProvider
             },
             Errors = errors,
             Warnings = warnings,
@@ -215,6 +230,62 @@ public class FileForensicsService : IFileForensicsService
         int riskScore = 0;
 
         string sha256 = _fingerprintService.ComputeSha256Hex(fileBytes);
+        string? malwareStatus = null;
+        string? malwareProvider = null;
+
+        if (_malwareScanner is not null)
+        {
+            MalwareScanResult scanResult = await _malwareScanner.ScanAsync(fileBytes, cancellationToken);
+            malwareStatus = scanResult.StatusLabel;
+            malwareProvider = scanResult.ProviderName;
+
+            if (!scanResult.ScanCompleted)
+            {
+                if (_failClosedOnScannerError)
+                {
+                    return SingleFileOutcome.Reject(
+                        StatusCodes.Status503ServiceUnavailable,
+                        "MALWARE_SCANNER_UNAVAILABLE",
+                        "El servicio de inspección de malware no está disponible temporalmente.");
+                }
+
+                warnings.Add(new ValidationWarningDto
+                {
+                    Field = $"{fieldName}.security",
+                    Code = "MALWARE_SCAN_SKIPPED",
+                    Severity = "Medium",
+                    Message = $"No pudo completarse el escaneo de malware ({scanResult.ProviderName})."
+                });
+                riskScore += 15;
+            }
+            else if (scanResult.IsMalicious)
+            {
+                string detailMessage = scanResult.IsSimulated
+                    ? $"Se detectó el patrón de prueba antivirus EICAR en modo demostración ({scanResult.ThreatName})."
+                    : $"El archivo fue bloqueado por detección de malware ({scanResult.ThreatName}).";
+
+                errors.Add(new ValidationErrorDto
+                {
+                    Field = fieldName,
+                    Code = "MALWARE_DETECTED",
+                    Message = detailMessage
+                });
+
+                // Abortamos inmediatamente antes de invocar parsers (PdfPig / ImageSharp) sobre un archivo marcado
+                return new SingleFileOutcome
+                {
+                    Sha256 = sha256,
+                    MimeType = mimeType,
+                    FileSizeBytes = fileBytes.Length,
+                    MalwareScanStatus = malwareStatus,
+                    MalwareScanProvider = malwareProvider,
+                    Errors = errors,
+                    Warnings = warnings,
+                    RiskScore = 100
+                };
+            }
+        }
+
         pendingFingerprints.Add(new PendingFileFingerprint("FILE_SHA256", sha256, null));
 
         bool isExactShaDuplicate = false;
@@ -239,12 +310,27 @@ public class FileForensicsService : IFileForensicsService
 
         if (mimeType == "application/pdf")
         {
-            if (!TryInspectPdfMetadata(fileBytes, out detectedSoftware, out string? pdfFailure))
+            if (!TryInspectPdfInRam(
+                    fileBytes,
+                    out detectedSoftware,
+                    out IReadOnlyList<string> activeContentIndicators,
+                    out string? pdfFailure))
             {
                 return SingleFileOutcome.Reject(
                     StatusCodes.Status400BadRequest,
                     "CORRUPT_FILE",
                     pdfFailure ?? "El archivo PDF está corrupto o no pudo analizarse correctamente.");
+            }
+
+            if (activeContentIndicators.Count > 0)
+            {
+                errors.Add(new ValidationErrorDto
+                {
+                    Field = fieldName,
+                    Code = "SUSPICIOUS_PDF_ACTIVE_CONTENT",
+                    Message = $"El PDF contiene contenido activo o acciones riesgosas no permitidas ({string.Join(", ", activeContentIndicators)})."
+                });
+                riskScore = 100;
             }
         }
         else
@@ -310,6 +396,8 @@ public class FileForensicsService : IFileForensicsService
             MimeType = mimeType,
             FileSizeBytes = fileBytes.Length,
             DetectedSoftware = detectedSoftware,
+            MalwareScanStatus = malwareStatus,
+            MalwareScanProvider = malwareProvider,
             PHashHex = pHashHex,
             PHashBits = pHashBits,
             Errors = errors,
@@ -319,9 +407,14 @@ public class FileForensicsService : IFileForensicsService
         };
     }
 
-    private bool TryInspectPdfMetadata(byte[] pdfBytes, out string? detectedSoftware, out string? failureMessage)
+    private bool TryInspectPdfInRam(
+        byte[] pdfBytes,
+        out string? detectedSoftware,
+        out IReadOnlyList<string> activeContentIndicators,
+        out string? failureMessage)
     {
         detectedSoftware = null;
+        activeContentIndicators = Array.Empty<string>();
         failureMessage = null;
 
         try
@@ -349,6 +442,7 @@ public class FileForensicsService : IFileForensicsService
             }
 
             detectedSoftware = SelectBestSoftwareSummary(candidates);
+            activeContentIndicators = PdfActiveContentInspector.Inspect(document);
             return true;
         }
         catch (Exception ex)
@@ -575,6 +669,8 @@ public class FileForensicsService : IFileForensicsService
         public string MimeType { get; init; } = string.Empty;
         public long FileSizeBytes { get; init; }
         public string? DetectedSoftware { get; init; }
+        public string? MalwareScanStatus { get; init; }
+        public string? MalwareScanProvider { get; init; }
         public string? PHashHex { get; init; }
         public long? PHashBits { get; init; }
         public List<ValidationErrorDto> Errors { get; init; } = new();
@@ -597,6 +693,8 @@ public class FileForensicsService : IFileForensicsService
         public string? RejectionErrorCode { get; init; }
         public string? RejectionMessage { get; init; }
         public string? DetectedSoftware { get; init; }
+        public string? MalwareScanStatus { get; init; }
+        public string? MalwareScanProvider { get; init; }
         public string? PHashHex { get; init; }
         public long? PHashBits { get; init; }
 

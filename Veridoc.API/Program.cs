@@ -96,8 +96,20 @@ if (!string.IsNullOrWhiteSpace(rawPostgreSqlConnection))
     builder.Services.AddScoped<IDocumentFingerprintStore, EfDocumentFingerprintStore>();
 }
 
-// 5. Registro de validadores de documentos, servicio de huellas, motor forense en RAM y orquestador de validaciones
+// 5. Registro de validadores de documentos, servicio de huellas, escáner de malware, motor forense y orquestador
 builder.Services.AddSingleton<IFingerprintService, FingerprintService>();
+if (builder.Configuration.GetValue("MalwareScanning:Enabled", true))
+{
+    string malwareProvider = builder.Configuration["MalwareScanning:Provider"] ?? "EicarDemo";
+    if (string.Equals(malwareProvider, "ClamAv", StringComparison.OrdinalIgnoreCase))
+    {
+        builder.Services.AddScoped<IMalwareScannerService, ClamAvMalwareScannerService>();
+    }
+    else if (string.Equals(malwareProvider, "EicarDemo", StringComparison.OrdinalIgnoreCase))
+    {
+        builder.Services.AddSingleton<IMalwareScannerService, EicarDemoMalwareScannerService>();
+    }
+}
 builder.Services.AddScoped<IFileForensicsService, FileForensicsService>();
 builder.Services.AddSingleton<IDocumentValidator, CedulaIdentidadValidator>();
 builder.Services.AddSingleton<IDocumentValidator, FacturaComercialValidator>();

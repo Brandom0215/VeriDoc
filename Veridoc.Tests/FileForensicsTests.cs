@@ -83,13 +83,16 @@ public class FileForensicsTests
         }
     }
 
-    private static (ValidationsController Controller, InMemoryFingerprintStore Store) CreateControllerWithInMemoryStore()
+    private static (ValidationsController Controller, InMemoryFingerprintStore Store) CreateControllerWithInMemoryStore(
+        IMalwareScannerService? malwareScanner = null,
+        bool failClosedOnScannerError = false)
     {
         var store = new InMemoryFingerprintStore();
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Security:FingerprintHmacKey"] = "veridoc-phase2-unit-test-hmac-key"
+                ["Security:FingerprintHmacKey"] = "veridoc-phase2-unit-test-hmac-key",
+                ["MalwareScanning:FailClosed"] = failClosedOnScannerError.ToString()
             })
             .Build();
 
@@ -98,7 +101,8 @@ public class FileForensicsTests
             fingerprintService,
             NullLogger<FileForensicsService>.Instance,
             store,
-            config);
+            config,
+            malwareScanner ?? new EicarDemoMalwareScannerService());
 
         var validationService = new ValidationService(
             [new CedulaIdentidadValidator(), new FacturaComercialValidator()],
@@ -407,5 +411,174 @@ public class FileForensicsTests
         Assert.NotNull(dto.Forensics);
         Assert.Equal("application/pdf", dto.Forensics.DetectedMimeType);
         Assert.Equal(64, dto.Forensics.FileSha256.Length);
+        Assert.Equal("Clean", dto.Forensics.MalwareScanStatus);
+    }
+
+    private static byte[] BuildPdfWithCatalogActionAndOptionalText(string? catalogExtra, string? pageTextStream = null)
+    {
+        var sb = new StringBuilder();
+        var offsets = new List<int>();
+
+        sb.Append("%PDF-1.4\n");
+
+        offsets.Add(Encoding.ASCII.GetByteCount(sb.ToString()));
+        string catalogBody = string.IsNullOrWhiteSpace(catalogExtra)
+            ? "<< /Type /Catalog /Pages 2 0 R >>"
+            : $"<< /Type /Catalog /Pages 2 0 R {catalogExtra} >>";
+        sb.Append($"1 0 obj\n{catalogBody}\nendobj\n");
+
+        offsets.Add(Encoding.ASCII.GetByteCount(sb.ToString()));
+        sb.Append("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+
+        offsets.Add(Encoding.ASCII.GetByteCount(sb.ToString()));
+        string pageContentsRef = string.IsNullOrWhiteSpace(pageTextStream)
+            ? string.Empty
+            : " /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents 5 0 R";
+        sb.Append($"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200]{pageContentsRef} >>\nendobj\n");
+
+        offsets.Add(Encoding.ASCII.GetByteCount(sb.ToString()));
+        sb.Append("4 0 obj\n<< /Producer (DGI Facturacion Electronica PA) /Creator (VeriDoc Test) >>\nendobj\n");
+
+        if (!string.IsNullOrWhiteSpace(pageTextStream))
+        {
+            offsets.Add(Encoding.ASCII.GetByteCount(sb.ToString()));
+            int streamLen = Encoding.ASCII.GetByteCount(pageTextStream);
+            sb.Append($"5 0 obj\n<< /Length {streamLen} >>\nstream\n{pageTextStream}\nendstream\nendobj\n");
+        }
+
+        int objCount = offsets.Count + 1;
+        int xrefOffset = Encoding.ASCII.GetByteCount(sb.ToString());
+        sb.Append("xref\n");
+        sb.Append($"0 {objCount}\n");
+        sb.Append("0000000000 65535 f \n");
+        foreach (int offset in offsets)
+        {
+            sb.Append(offset.ToString("D10", CultureInfo.InvariantCulture));
+            sb.Append(" 00000 n \n");
+        }
+
+        sb.Append($"trailer\n<< /Size {objCount} /Root 1 0 R /Info 4 0 R >>\n");
+        sb.Append("startxref\n");
+        sb.Append(xrefOffset.ToString(CultureInfo.InvariantCulture));
+        sb.Append("\n%%EOF\n");
+
+        return Encoding.ASCII.GetBytes(sb.ToString());
+    }
+
+    private sealed class UnavailableScannerStub : IMalwareScannerService
+    {
+        public Task<MalwareScanResult> ScanAsync(ReadOnlyMemory<byte> fileBytes, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new MalwareScanResult(false, false, null, "ClamAV", IsSimulated: false));
+    }
+
+    /// <summary>
+    /// Seguridad: Verifica que el modo demostración EICAR bloquee un PDF que contiene la firma estándar de prueba EICAR.
+    /// </summary>
+    [Fact]
+    public async Task Security_EicarDemoScannerBlocksPdfWithEicarTestSignature()
+    {
+        var (controller, _) = CreateControllerWithInMemoryStore(new EicarDemoMalwareScannerService());
+        byte[] pdfBytes = BuildSyntheticPdf("VeriDoc Generator");
+        byte[] payloadWithEicar = [.. pdfBytes, .. Encoding.ASCII.GetBytes("\n% " + EicarDemoMalwareScannerService.EicarTestSignature)];
+
+        IActionResult result = await controller.ValidateDocumentWithFile(
+            new ValidationWithFileRequestDto
+            {
+                DocumentType = "factura_comercial",
+                DocumentJson = ValidInvoiceJson,
+                File = CreateFormFile(payloadWithEicar, "factura_eicar.pdf", "application/pdf")
+            },
+            CancellationToken.None);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var dto = Assert.IsType<ValidationResponseDto>(ok.Value);
+        Assert.False(dto.IsValid);
+        Assert.Equal("High", dto.RiskLevel);
+        Assert.Equal(100, dto.RiskScore);
+        Assert.NotNull(dto.Forensics);
+        Assert.Equal("Malicious", dto.Forensics.MalwareScanStatus);
+        Assert.Equal("EicarDemo (Simulated)", dto.Forensics.MalwareScanProvider);
+        Assert.Contains(dto.Errors, e => e.Code == "MALWARE_DETECTED");
+    }
+
+    /// <summary>
+    /// Seguridad: Verifica que un PDF con acciones /OpenAction y /JavaScript sea bloqueado con SUSPICIOUS_PDF_ACTIVE_CONTENT.
+    /// </summary>
+    [Fact]
+    public async Task Security_PdfWithEmbeddedJavaScriptActionIsBlocked()
+    {
+        var (controller, _) = CreateControllerWithInMemoryStore();
+        byte[] maliciousPdf = BuildPdfWithCatalogActionAndOptionalText(
+            "/OpenAction << /S /JavaScript /JS (app.alert('demo')) >>");
+
+        IActionResult result = await controller.ValidateDocumentWithFile(
+            new ValidationWithFileRequestDto
+            {
+                DocumentType = "factura_comercial",
+                DocumentJson = ValidInvoiceJson,
+                File = CreateFormFile(maliciousPdf, "factura_js.pdf", "application/pdf")
+            },
+            CancellationToken.None);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var dto = Assert.IsType<ValidationResponseDto>(ok.Value);
+        Assert.False(dto.IsValid);
+        Assert.Equal("High", dto.RiskLevel);
+        Assert.Equal(100, dto.RiskScore);
+        Assert.Contains(dto.Errors, e => e.Code == "SUSPICIOUS_PDF_ACTIVE_CONTENT");
+    }
+
+    /// <summary>
+    /// Seguridad: Verifica que un PDF pasivo cuyo texto visible menciona la palabra 'JavaScript' no genere falsos positivos.
+    /// </summary>
+    [Fact]
+    public async Task Security_CleanPdfWithJavaScriptInBodyTextProducesNoFalsePositive()
+    {
+        var (controller, _) = CreateControllerWithInMemoryStore();
+        byte[] benignPdf = BuildPdfWithCatalogActionAndOptionalText(
+            null,
+            "BT /F1 12 Tf (Libro de JavaScript Moderno) Tj ET");
+
+        IActionResult result = await controller.ValidateDocumentWithFile(
+            new ValidationWithFileRequestDto
+            {
+                DocumentType = "factura_comercial",
+                DocumentJson = ValidInvoiceJson,
+                File = CreateFormFile(benignPdf, "factura_libro.pdf", "application/pdf")
+            },
+            CancellationToken.None);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var dto = Assert.IsType<ValidationResponseDto>(ok.Value);
+        Assert.True(dto.IsValid);
+        Assert.Equal("Low", dto.RiskLevel);
+        Assert.Equal(0, dto.RiskScore);
+        Assert.Empty(dto.Errors);
+    }
+
+    /// <summary>
+    /// Seguridad: Verifica que si el escáner real no está disponible y FailClosed=true, se rechace con HTTP 503 controlado.
+    /// </summary>
+    [Fact]
+    public async Task Security_UnavailableScannerWithFailClosedReturns503()
+    {
+        var (controller, _) = CreateControllerWithInMemoryStore(
+            new UnavailableScannerStub(),
+            failClosedOnScannerError: true);
+        byte[] cleanPdf = BuildSyntheticPdf("DGI Facturacion Electronica PA");
+
+        IActionResult result = await controller.ValidateDocumentWithFile(
+            new ValidationWithFileRequestDto
+            {
+                DocumentType = "factura_comercial",
+                DocumentJson = ValidInvoiceJson,
+                File = CreateFormFile(cleanPdf, "factura.pdf", "application/pdf")
+            },
+            CancellationToken.None);
+
+        var statusResult = Assert.IsType<ObjectResult>(result);
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, statusResult.StatusCode);
+        var errorDto = Assert.IsType<ApiErrorResponseDto>(statusResult.Value);
+        Assert.Equal("MALWARE_SCANNER_UNAVAILABLE", errorDto.ErrorCode);
     }
 }

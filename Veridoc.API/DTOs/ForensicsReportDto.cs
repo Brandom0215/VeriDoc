@@ -52,4 +52,16 @@ public class ForensicsReportDto
     /// Resultado del cruce entre los datos declarados y el código QR/MRZ (<c>null</c> si no aplica o aún no decodificado).
     /// </summary>
     public bool? CrossCheckMatched { get; set; }
+
+    /// <summary>
+    /// Estado del escaneo de malware en RAM (<c>Clean</c>, <c>Malicious</c>, <c>Skipped</c>), si se ejecutó.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MalwareScanStatus { get; set; }
+
+    /// <summary>
+    /// Proveedor utilizado para el escaneo de malware (por ejemplo, <c>EicarDemo (Simulated)</c> o <c>ClamAV</c>).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MalwareScanProvider { get; set; }
 }
