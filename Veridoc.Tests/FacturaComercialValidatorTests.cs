@@ -50,7 +50,7 @@ public class FacturaComercialValidatorTests
         const string json = """
         {
           "numeroFactura": "FAC-202605",
-          "rucEmisor": "8-888-8888 DV 45",
+          "rucEmisor": "8-888-8888 DV 62",
           "nombreCliente": "Cooperativa Agropecuaria R.L.",
           "fechaEmision": "2026-06-10",
           "fechaVencimiento": "2026-06-10",
@@ -236,7 +236,7 @@ public class FacturaComercialValidatorTests
     }
 
     /// <summary>
-    /// Caso 26: Verifica que un ITBMS que no corresponde ni al 0% ni al 7% del subtotal reporte INCONSISTENT_TAX_RATE.
+    /// Caso 26: Verifica que un ITBMS que no corresponde a ninguna tasa oficial panameña (0%, 7%, 10%, 15%) reporte INCONSISTENT_TAX_RATE.
     /// </summary>
     [Fact]
     public void Validate_InconsistentTaxRate_ReturnsInconsistentTaxRateError()
@@ -249,8 +249,8 @@ public class FacturaComercialValidatorTests
           "fechaEmision": "2026-06-01",
           "fechaVencimiento": "2026-07-01",
           "subtotal": 100.00,
-          "itbms": 15.00,
-          "total": 115.00,
+          "itbms": 12.00,
+          "total": 112.00,
           "moneda": "USD"
         }
         """;

@@ -54,13 +54,15 @@ public static class JsonElementHelper
     /// <param name="element">Elemento JSON del documento.</param>
     /// <param name="propertyName">Nombre del campo a extraer.</param>
     /// <param name="stringValue">Valor de texto extraído (recortado con Trim), o <c>null</c> si no es válido.</param>
-    /// <param name="isInvalidType">Indica <c>true</c> si la propiedad no es String o excede <see cref="MaxStringFieldLength"/>.</param>
+    /// <param name="isInvalidType">Indica <c>true</c> si la propiedad no es String o excede <paramref name="maxLength"/>.</param>
+    /// <param name="maxLength">Longitud máxima permitida (por defecto <see cref="MaxStringFieldLength"/>).</param>
     /// <returns><c>true</c> si el campo existe, es de tipo String, no está vacío y respeta la longitud máxima.</returns>
     public static bool TryGetNonEmptyString(
         JsonElement element,
         string propertyName,
         out string? stringValue,
-        out bool isInvalidType)
+        out bool isInvalidType,
+        int maxLength = MaxStringFieldLength)
     {
         stringValue = null;
         isInvalidType = false;
@@ -82,7 +84,7 @@ public static class JsonElementHelper
             return false;
         }
 
-        if (raw.Length > MaxStringFieldLength)
+        if (raw.Length > maxLength)
         {
             isInvalidType = true;
             return false;

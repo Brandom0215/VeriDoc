@@ -39,6 +39,11 @@ public class VeridocDbContext : DbContext
     public DbSet<DetalleError> DetallesError => Set<DetalleError>();
 
     /// <summary>
+    /// Tabla de huellas criptográficas y perceptuales irreversibles (<c>huellas_documentales</c>) para control de duplicidad (Ley 81).
+    /// </summary>
+    public DbSet<HuellaDocumental> HuellasDocumentales => Set<HuellaDocumental>();
+
+    /// <summary>
     /// Configura mediante Fluent API las tablas, restricciones, índices y relaciones en PostgreSQL.
     /// </summary>
     /// <param name="modelBuilder">Constructor del modelo de entidades.</param>
@@ -134,6 +139,36 @@ public class VeridocDbContext : DbContext
 
             entity.HasOne(e => e.Validacion)
                 .WithMany(v => v.DetallesError)
+                .HasForeignKey(e => e.ValidacionId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // 5. Configuración de HuellaDocumental (Control anti-duplicado sin PII - Ley 81 de 2019)
+        modelBuilder.Entity<HuellaDocumental>(entity =>
+        {
+            entity.ToTable("huellas_documentales");
+            entity.HasKey(e => e.Id);
+
+            entity.Property(e => e.CodigoTipoDocumento)
+                .IsRequired()
+                .HasMaxLength(64);
+
+            entity.Property(e => e.TipoHuella)
+                .IsRequired()
+                .HasMaxLength(40);
+
+            entity.Property(e => e.ValorHash)
+                .IsRequired()
+                .HasMaxLength(64);
+
+            entity.HasIndex(e => new { e.TipoHuella, e.ValorHash })
+                .HasDatabaseName("IX_huellas_documentales_TipoHuella_ValorHash");
+
+            entity.HasIndex(e => new { e.TipoHuella, e.CodigoTipoDocumento })
+                .HasDatabaseName("IX_huellas_documentales_TipoHuella_CodigoTipoDocumento");
+
+            entity.HasOne(e => e.Validacion)
+                .WithMany(v => v.HuellasDocumentales)
                 .HasForeignKey(e => e.ValidacionId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
