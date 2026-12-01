@@ -33,6 +33,17 @@ public class Phase1FiscalAndDuplicateTests
             return Task.FromResult(exists);
         }
 
+        public Task<IReadOnlyList<long>> GetPerceptualHashBitsAsync(string codigoTipoDocumento, CancellationToken cancellationToken = default)
+        {
+            IReadOnlyList<long> hashes = Records
+                .Where(r => r.TipoHuella == "IMAGE_PHASH" &&
+                            string.Equals(r.CodigoTipoDocumento, codigoTipoDocumento, StringComparison.OrdinalIgnoreCase) &&
+                            r.ValorPHashBits.HasValue)
+                .Select(r => r.ValorPHashBits!.Value)
+                .ToList();
+            return Task.FromResult(hashes);
+        }
+
         public Task SaveAsync(HuellaDocumental huella, CancellationToken cancellationToken = default)
         {
             Records.Add(huella);

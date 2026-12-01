@@ -47,6 +47,18 @@ public partial class GlobalExceptionMiddleware
         {
             await _next(context);
         }
+        catch (BadHttpRequestException badReqEx)
+        {
+            _logger.LogWarning(
+                badReqEx,
+                "Solicitud HTTP rechazada ({StatusCode}) en {Method} {Path}. CorrelationId: {CorrelationId}",
+                badReqEx.StatusCode,
+                context.Request.Method,
+                context.Request.Path,
+                correlationId);
+
+            await HandleBadHttpRequestAsync(context, badReqEx, correlationId);
+        }
         catch (Exception ex)
         {
             // Se registra únicamente el tipo de fallo y el CorrelationId sanitizado; nunca el cuerpo del documento (Ley 81 de 2019).
@@ -99,6 +111,55 @@ public partial class GlobalExceptionMiddleware
         {
             ErrorCode = "INTERNAL_SERVER_ERROR",
             Message = "Ocurrió un error técnico interno al procesar la solicitud. Por favor, intente nuevamente más tarde.",
+            CorrelationId = correlationId,
+            TimestampUtc = DateTime.UtcNow
+        };
+
+        var jsonOptions = new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        };
+
+        await context.Response.WriteAsync(JsonSerializer.Serialize(errorResponse, jsonOptions));
+    }
+
+    private static async Task HandleBadHttpRequestAsync(
+        HttpContext context,
+        BadHttpRequestException exception,
+        string correlationId)
+    {
+        if (context.Response.HasStarted)
+        {
+            return;
+        }
+
+        int statusCode = exception.StatusCode is StatusCodes.Status413PayloadTooLarge
+            or StatusCodes.Status415UnsupportedMediaType
+            or StatusCodes.Status400BadRequest
+            ? exception.StatusCode
+            : StatusCodes.Status400BadRequest;
+
+        (string errorCode, string message) = statusCode switch
+        {
+            StatusCodes.Status413PayloadTooLarge => (
+                "PAYLOAD_TOO_LARGE",
+                "La solicitud excede el tamaño máximo permitido (10 MB)."),
+            StatusCodes.Status415UnsupportedMediaType => (
+                "UNSUPPORTED_MEDIA_TYPE",
+                "El tipo de contenido de la solicitud no está soportado."),
+            _ => (
+                "INVALID_REQUEST_FORMAT",
+                "La solicitud HTTP no pudo procesarse correctamente.")
+        };
+
+        context.Response.Clear();
+        context.Response.StatusCode = statusCode;
+        context.Response.ContentType = "application/json; charset=utf-8";
+
+        var errorResponse = new ApiErrorResponseDto
+        {
+            ErrorCode = errorCode,
+            Message = message,
             CorrelationId = correlationId,
             TimestampUtc = DateTime.UtcNow
         };

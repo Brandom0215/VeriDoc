@@ -65,6 +65,45 @@ public class ValidationsController : ControllerBase
     }
 
     /// <summary>
+    /// Evalúa un documento combinando análisis forense en memoria RAM sobre archivos adjuntos (PDF, JPEG o PNG)
+    /// con la validación determinista de sus reglas de negocio (Fase 2 v2.0).
+    /// </summary>
+    /// <param name="request">Formulario multipart con <c>documentType</c>, <c>documentJson</c>, <c>file</c> y <c>backFile</c> opcional.</param>
+    /// <param name="cancellationToken">Token de cancelación de la petición HTTP.</param>
+    /// <returns>
+    /// Devuelve <c>200 OK</c> con el diagnóstico forense y resultado de reglas, o <c>400</c>/<c>413</c>/<c>415</c> si el archivo es inválido.
+    /// </returns>
+    [HttpPost("with-file")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(10_551_296)]
+    [ProducesResponseType(typeof(ValidationResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status413PayloadTooLarge)]
+    [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status415UnsupportedMediaType)]
+    [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> ValidateDocumentWithFile(
+        [FromForm] ValidationWithFileRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        ValidationWithFileOutcome outcome = await _validationService.ValidateDocumentWithFileAsync(
+            request.DocumentType,
+            request.DocumentJson,
+            request.File,
+            request.BackFile,
+            HttpContext.TraceIdentifier,
+            cancellationToken);
+
+        if (outcome.StatusCode == StatusCodes.Status200OK && outcome.Response is not null)
+        {
+            return Ok(outcome.Response);
+        }
+
+        return StatusCode(outcome.StatusCode, outcome.ErrorResponse);
+    }
+
+    /// <summary>
     /// Obtiene el listado de los tipos de documentos soportados por el MVP junto con sus campos esperados y catálogo de reglas.
     /// </summary>
     /// <returns>Lista de tipos de documentos y reglas configuradas.</returns>

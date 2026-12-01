@@ -44,6 +44,11 @@ public class VeridocDbContext : DbContext
     public DbSet<HuellaDocumental> HuellasDocumentales => Set<HuellaDocumental>();
 
     /// <summary>
+    /// Tabla de diagnósticos forenses de archivos procesados en RAM (<c>reportes_forenses</c>).
+    /// </summary>
+    public DbSet<ReporteForense> ReportesForenses => Set<ReporteForense>();
+
+    /// <summary>
     /// Configura mediante Fluent API las tablas, restricciones, índices y relaciones en PostgreSQL.
     /// </summary>
     /// <param name="modelBuilder">Constructor del modelo de entidades.</param>
@@ -106,6 +111,11 @@ public class VeridocDbContext : DbContext
                 .IsRequired()
                 .HasMaxLength(64);
 
+            entity.Property(e => e.NivelRiesgo)
+                .IsRequired()
+                .HasMaxLength(20)
+                .HasDefaultValue("Low");
+
             entity.Property(e => e.CorrelationId)
                 .IsRequired()
                 .HasMaxLength(64);
@@ -132,6 +142,11 @@ public class VeridocDbContext : DbContext
             entity.Property(e => e.CodigoRegla)
                 .IsRequired()
                 .HasMaxLength(80);
+
+            entity.Property(e => e.Severidad)
+                .IsRequired()
+                .HasMaxLength(20)
+                .HasDefaultValue("Error");
 
             entity.Property(e => e.Mensaje)
                 .IsRequired()
@@ -170,6 +185,28 @@ public class VeridocDbContext : DbContext
             entity.HasOne(e => e.Validacion)
                 .WithMany(v => v.HuellasDocumentales)
                 .HasForeignKey(e => e.ValidacionId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // 6. Configuración de ReporteForense (Metadatos técnicos de archivo en RAM - v2.0)
+        modelBuilder.Entity<ReporteForense>(entity =>
+        {
+            entity.ToTable("reportes_forenses");
+            entity.HasKey(e => e.Id);
+
+            entity.Property(e => e.TipoMimeReal)
+                .IsRequired()
+                .HasMaxLength(100);
+
+            entity.Property(e => e.SoftwareDetectado)
+                .HasMaxLength(150);
+
+            entity.HasIndex(e => e.ValidacionId)
+                .IsUnique();
+
+            entity.HasOne(e => e.Validacion)
+                .WithOne(v => v.ReporteForense)
+                .HasForeignKey<ReporteForense>(e => e.ValidacionId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
     }

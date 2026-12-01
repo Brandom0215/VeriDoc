@@ -27,6 +27,18 @@ public class EfDocumentFingerprintStore : IDocumentFingerprintStore
     }
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<long>> GetPerceptualHashBitsAsync(string codigoTipoDocumento, CancellationToken cancellationToken = default)
+    {
+        return await _dbContext.HuellasDocumentales
+            .AsNoTracking()
+            .Where(h => h.TipoHuella == "IMAGE_PHASH" &&
+                        h.CodigoTipoDocumento == codigoTipoDocumento &&
+                        h.ValorPHashBits.HasValue)
+            .Select(h => h.ValorPHashBits!.Value)
+            .ToListAsync(cancellationToken);
+    }
+
+    /// <inheritdoc />
     public Task SaveAsync(HuellaDocumental huella, CancellationToken cancellationToken = default)
     {
         _dbContext.HuellasDocumentales.Add(huella);

@@ -27,6 +27,11 @@ public class DetalleError
     public string CodigoRegla { get; set; } = string.Empty;
 
     /// <summary>
+    /// Severidad del hallazgo registrado (<c>Error</c> o <c>Warning</c>).
+    /// </summary>
+    public string Severidad { get; set; } = "Error";
+
+    /// <summary>
     /// Mensaje explicativo del incumplimiento detectado.
     /// </summary>
     public string Mensaje { get; set; } = string.Empty;

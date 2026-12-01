@@ -26,6 +26,21 @@ public class ValidationHistoryItemDto
     public int ErrorCount { get; set; }
 
     /// <summary>
+    /// Número total de advertencias forenses emitidas en esa ejecución.
+    /// </summary>
+    public int WarningCount { get; set; }
+
+    /// <summary>
+    /// Nivel de riesgo asignado (<c>Low</c>, <c>Medium</c>, <c>High</c>).
+    /// </summary>
+    public string RiskLevel { get; set; } = "Low";
+
+    /// <summary>
+    /// Puntaje de riesgo antifraude (<c>0</c> a <c>100</c>).
+    /// </summary>
+    public int RiskScore { get; set; }
+
+    /// <summary>
     /// Identificador de correlación HTTP de la solicitud original.
     /// </summary>
     public string CorrelationId { get; set; } = string.Empty;
