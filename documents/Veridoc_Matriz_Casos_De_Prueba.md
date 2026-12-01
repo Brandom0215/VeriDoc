@@ -1,13 +1,13 @@
-# Veridoc API — Matriz de Casos de Prueba y Resultados Obtenidos
+# Veridoc API — Matriz de Casos de Prueba y Resultados (v1.0 + Plan QA v2.0)
 
 **Proyecto de pruebas:** `Veridoc.Tests` (xUnit v2.9.3 sobre .NET 10.0)\
 **Comando de verificación:** `dotnet test Veridoc.slnx`\
-**Meta de calidad definida en el proyecto:** $\ge 30$ casos de prueba con un mínimo de $95\%$ de resultados correctos y tiempo $< 500\text{ ms}$.\
-**Resultado real medido:** **41 casos ejecutados | 41 exitosos ($100\%$ de acierto) | Tiempo total de suite: $< 1.0\text{ s}$ ($< 25\text{ ms}$ por caso).**
+**Estado v1.0 (Ejecutado):** **41 casos ejecutados | 41 exitosos ($100\%$ de acierto) | Tiempo total $< 1.0\text{ s}$ ($< 25\text{ ms}$ por caso).**\
+**Estado v2.0 (Planificado):** **24 nuevos casos diseñados** (casos `#42` a `#65`) cubriendo Reglas Fiscales PA, Duplicidad HMAC, Capa Forense de Archivos, QR/MRZ y nueva UI de Carga (marcados como `PENDIENTE` hasta completar cada fase).
 
 ---
 
-## 1. Pruebas de Cédula de Identidad (`CedulaIdentidadValidatorTests.cs`)
+## 1. Pruebas v1.0 — Cédula de Identidad (`CedulaIdentidadValidatorTests.cs`)
 
 | # | Método / Caso de Prueba | Categoría | Datos Ficticios de Entrada (Resumen) | Resultado Esperado | Resultado Obtenido | Estado |
 | :-: | :--- | :--- | :--- | :--- | :--- | :-: |
@@ -24,11 +24,11 @@
 | 11 | `Validate_FutureBirthDate` | Valor fuera de límites | `fechaNacimiento: "2028-01-01"` (fecha futura) | Error `INVALID_BIRTH_DATE` en `fechaNacimiento` | Error `INVALID_BIRTH_DATE` en `fechaNacimiento` | PASS |
 | 12 | `Validate_AgeExceedingMaximumLimit` | Valor fuera de límites | `fechaNacimiento: "1880-01-01"` (edad $> 120$ años) | Error `INVALID_BIRTH_DATE` en `fechaNacimiento` | Error `INVALID_BIRTH_DATE` en `fechaNacimiento` | PASS |
 | 13 | `Validate_UnderageHolder` | Valor fuera de límites | `fechaNacimiento: "2012-09-10"` (edad $13 < 18$ años) | Error `UNDERAGE_HOLDER` en `fechaNacimiento` | Error `UNDERAGE_HOLDER` en `fechaNacimiento` | PASS |
-| 14 | `Validate_ExpiredAndInconsistentIssueExpiryDates` | Inconsistencia entre campos y vigencia | `fechaExpedicion: "2024-05-01"`, `fechaExpiracion: "2023-05-01"` | Errores `INCONSISTENT_ISSUE_EXPIRY_DATES` y `DOCUMENT_EXPIRED` | Ambos errores reportados en `fechaExpiracion` | PASS |
+| 14 | `Validate_ExpiredAndInconsistentIssueExpiryDates` | Inconsistencia y vigencia | `fechaExpedicion: "2024-05-01"`, `fechaExpiracion: "2023-05-01"` | Errores `INCONSISTENT_ISSUE_EXPIRY_DATES` y `DOCUMENT_EXPIRED` | Ambos errores reportados en `fechaExpiracion` | PASS |
 
 ---
 
-## 2. Pruebas de Factura Comercial (`FacturaComercialValidatorTests.cs`)
+## 2. Pruebas v1.0 — Factura Comercial (`FacturaComercialValidatorTests.cs`)
 
 | # | Método / Caso de Prueba | Categoría | Datos Ficticios de Entrada (Resumen) | Resultado Esperado | Resultado Obtenido | Estado |
 | :-: | :--- | :--- | :--- | :--- | :--- | :-: |
@@ -42,27 +42,72 @@
 | 22 | `Validate_StringInsteadOfDecimalInSubtotal` | Tipo JSON inesperado | `subtotal: "cien"` (string en campo numérico) | Error controlado `INVALID_FORMAT` en `subtotal` | Error `INVALID_FORMAT` en `subtotal` | PASS |
 | 23 | `Validate_OutOfRangeAmounts` (`subtotal <= 0`) | Valor fuera de límites | `subtotal: 0.00`, `itbms: 0.00`, `total: 10.00` | Error `OUT_OF_RANGE_AMOUNT` en `subtotal` | Error `OUT_OF_RANGE_AMOUNT` en `subtotal` | PASS |
 | 24 | `Validate_OutOfRangeAmounts` (`itbms < 0`) | Valor fuera de límites | `subtotal: 100.00`, `itbms: -5.00`, `total: 95.00` | Error `OUT_OF_RANGE_AMOUNT` en `itbms` | Error `OUT_OF_RANGE_AMOUNT` en `itbms` | PASS |
-| 25 | `Validate_InconsistentTotal` | Inconsistencia entre campos | `subtotal: 100.00`, `itbms: 7.00`, `total: 120.00` | Error `INCONSISTENT_TOTAL` en `total` | Error `INCONSISTENT_TOTAL` en `total` | PASS |
-| 26 | `Validate_InconsistentTaxRate` | Inconsistencia entre campos | `subtotal: 100.00`, `itbms: 15.00` ($15\% \ne 7\%$), `total: 115.00` | Error `INCONSISTENT_TAX_RATE` en `itbms` | Error `INCONSISTENT_TAX_RATE` en `itbms` | PASS |
-| 27 | `Validate_InconsistentInvoiceDates` (Vencimiento) | Inconsistencia entre campos | `fechaEmision: "2026-06-10"`, `fechaVencimiento: "2026-06-01"` | Error `INCONSISTENT_INVOICE_DATES` en `fechaVencimiento` | Error `INCONSISTENT_INVOICE_DATES` en `fechaVencimiento` | PASS |
+| 25 | `Validate_InconsistentTotal` | Inconsistencia aritmética | `subtotal: 100.00`, `itbms: 7.00`, `total: 120.00` | Error `INCONSISTENT_TOTAL` en `total` | Error `INCONSISTENT_TOTAL` en `total` | PASS |
+| 26 | `Validate_InconsistentTaxRate` | Inconsistencia tributaria | `subtotal: 100.00`, `itbms: 15.00` (en v1.0 solo 0%/7%; en v2.0 se actualizará a tasa inválida ej. 12%) | Error `INCONSISTENT_TAX_RATE` en `itbms` | Error `INCONSISTENT_TAX_RATE` en `itbms` | PASS |
+| 27 | `Validate_InconsistentInvoiceDates` (Vencimiento) | Inconsistencia de fechas | `fechaEmision: "2026-06-10"`, `fechaVencimiento: "2026-06-01"` | Error `INCONSISTENT_INVOICE_DATES` en `fechaVencimiento` | Error `INCONSISTENT_INVOICE_DATES` en `fechaVencimiento` | PASS |
 | 28 | `Validate_InconsistentInvoiceDates` (Emisión futura) | Valor fuera de límites | `fechaEmision: "2026-12-01"` (posterior a fecha de referencia) | Error `INCONSISTENT_INVOICE_DATES` en `fechaEmision` | Error `INCONSISTENT_INVOICE_DATES` en `fechaEmision` | PASS |
 
 ---
 
-## 3. Pruebas de Pipeline, Seguridad, Formato y Base de Datos (`ValidationPipelineAndEdgeCasesTests.cs`)
+## 3. Pruebas v1.0 — Pipeline, Seguridad y Base de Datos (`ValidationPipelineAndEdgeCasesTests.cs`)
 
 | # | Método / Caso de Prueba | Categoría | Escenario / Entrada | Resultado Esperado | Resultado Obtenido | Estado |
 | :-: | :--- | :--- | :--- | :--- | :--- | :-: |
-| 29 | `ValidateDocumentAsync_UnsupportedDocumentType` | Tipo de documento no soportado | `documentType: "pasaporte"` | `IsValid = false`, código `UNSUPPORTED_DOCUMENT_TYPE` | `IsValid = false`, `UNSUPPORTED_DOCUMENT_TYPE` | PASS |
-| 30 | `ValidateDocumentAsync_NullDocumentNode` | Estructura incompleta | `documentType: "cedula_identidad"`, `document: null` | `IsValid = false`, código `REQUIRED_FIELD` en `document` | `IsValid = false`, `REQUIRED_FIELD` en `document` | PASS |
-| 31 | `GetSupportedDocumentTypes` | Catálogo de reglas | Consulta de metadatos de tipos documentales | 2 tipos documentales con $\ge 5$ reglas cada uno | 2 tipos con 6 reglas cada uno (12 reglas) | PASS |
-| 32 | `ValidationsController_NullRequestBody` | JSON mal formado / Solicitud inválida | Cuerpo nulo enviado a `POST /api/validations` | `HTTP 400 Bad Request` (`EMPTY_REQUEST_BODY`) con `CorrelationId` | `HTTP 400 Bad Request` con `ApiErrorResponseDto` | PASS |
-| 33 | `ApiKeyAuthMiddleware_MissingApiKeyHeader` | Seguridad (`X-Api-Key`) | Petición a `/api/validations` sin cabecera `X-Api-Key` | `HTTP 401 Unauthorized` (`MISSING_API_KEY`) | `HTTP 401 Unauthorized` | PASS |
-| 34 | `ApiKeyAuthMiddleware_ValidatesProvidedKey` (Inválida) | Seguridad (`X-Api-Key`) | Petición con `X-Api-Key: "wrong-key"` | `HTTP 401 Unauthorized` (`INVALID_API_KEY`) | `HTTP 401 Unauthorized` | PASS |
-| 35 | `ApiKeyAuthMiddleware_ValidatesProvidedKey` (Válida) | Seguridad (`X-Api-Key`) | Petición con `X-Api-Key: "secret-test-key"` | `HTTP 200 OK` (permite el paso al controlador) | `HTTP 200 OK` | PASS |
-| 36 | `GlobalExceptionMiddleware_DatabaseConnectionFailure` | Error de conexión a PostgreSQL | Fallo de contexto PostgreSQL con `RequirePersistence = true` | `HTTP 500 Internal Server Error` (`INTERNAL_SERVER_ERROR`) sin filtrar contraseña | `HTTP 500` controlado, secreto no expuesto | PASS |
-| 37 | `HealthController_GetHealth_Returns200Ok` | Disponibilidad / Observabilidad | `GET /api/health` | `HTTP 200 OK` (`status = "Healthy"`) | `HTTP 200 OK` | PASS |
-| 38 | `PostgresConnectionStringHelper_ValidSupabaseUri` | Integración Cloud (Supabase) | URL `postgresql://postgres.abcdefg:MiClave%402026@...pooler.supabase.com:6543/postgres` | Cadena Npgsql con `SSL Mode=Require` y password decodificado | Cadena Npgsql normalizada correctamente | PASS |
-| 39 | `GlobalExceptionMiddleware_MaliciousCorrelationId` | Ciberseguridad (Anti-Log Injection) | `X-Correlation-Id: "fake-id\r\n[INFO] Admin logged in <script>"` | Se descarta la cabecera maliciosa y se asigna un GUID limpio de 32 caracteres | Cabecera sanitizada sin `\r\n` ni `<script>` | PASS |
-| 40 | `ValidateDocumentAsync_OversizedDocumentType` | Ciberseguridad (Anti-Overflow SQL) | `documentType` de 150 caracteres (`> 64` límite `varchar(64)`) | `IsValid = false`, `INVALID_FORMAT` y truncado seguro a 64 caracteres | Rechazado y truncado a 64 caracteres | PASS |
-| 41 | `CedulaValidator_OversizedStringField` | Ciberseguridad (Anti-ReDoS) | Campo `nombreCompleto` de 300 caracteres (`> 200` límite máximo) | Error controlado `INVALID_FORMAT` sin evaluar expresiones regulares pesadas | Error `INVALID_FORMAT` en `nombreCompleto` | PASS |
+| 29 | `ValidateDocumentAsync_UnsupportedDocumentType` | Tipo no soportado | `documentType: "pasaporte"` | `IsValid = false`, `UNSUPPORTED_DOCUMENT_TYPE` | `IsValid = false`, `UNSUPPORTED_DOCUMENT_TYPE` | PASS |
+| 30 | `ValidateDocumentAsync_NullDocumentNode` | Estructura incompleta | `documentType: "cedula_identidad"`, `document: null` | `IsValid = false`, `REQUIRED_FIELD` en `document` | `IsValid = false`, `REQUIRED_FIELD` en `document` | PASS |
+| 31 | `GetSupportedDocumentTypes` | Catálogo de reglas | Consulta de metadatos de tipos documentales | 2 tipos con $\ge 5$ reglas cada uno | 2 tipos con 6 reglas cada uno | PASS |
+| 32 | `ValidationsController_NullRequestBody` | Solicitud inválida | Cuerpo nulo enviado a `POST /api/validations` | `HTTP 400` (`EMPTY_REQUEST_BODY`) con `CorrelationId` | `HTTP 400` con `ApiErrorResponseDto` | PASS |
+| 33 | `ApiKeyAuthMiddleware_MissingApiKeyHeader` | Seguridad (`X-Api-Key`) | Petición a `/api/validations` sin cabecera `X-Api-Key` | `HTTP 401` (`MISSING_API_KEY`) | `HTTP 401` | PASS |
+| 34 | `ApiKeyAuthMiddleware_ValidatesProvidedKey` (Inválida) | Seguridad (`X-Api-Key`) | Petición con `X-Api-Key: "wrong-key"` | `HTTP 401` (`INVALID_API_KEY`) | `HTTP 401` | PASS |
+| 35 | `ApiKeyAuthMiddleware_ValidatesProvidedKey` (Válida) | Seguridad (`X-Api-Key`) | Petición con `X-Api-Key: "secret-test-key"` | `HTTP 200 OK` | `HTTP 200 OK` | PASS |
+| 36 | `GlobalExceptionMiddleware_DatabaseConnectionFailure` | Fallo PostgreSQL | Fallo de contexto con `RequirePersistence = true` | `HTTP 500` (`INTERNAL_SERVER_ERROR`) sin filtrar secretos | `HTTP 500` controlado | PASS |
+| 37 | `HealthController_GetHealth_Returns200Ok` | Disponibilidad | `GET /api/health` | `HTTP 200 OK` (`status = "Healthy"`) | `HTTP 200 OK` | PASS |
+| 38 | `PostgresConnectionStringHelper_ValidSupabaseUri` | Integración Supabase | URL `postgresql://...pooler.supabase.com:6543/postgres` | Cadena Npgsql con `SSL Mode=Require` y `MaxAutoPrepare=0` | Normalizada correctamente | PASS |
+| 39 | `GlobalExceptionMiddleware_MaliciousCorrelationId` | Anti-Log Injection | `X-Correlation-Id` con `\r\n` y `<script>` | Se reemplaza por GUID limpio de 32 caracteres | Cabecera sanitizada | PASS |
+| 40 | `ValidateDocumentAsync_OversizedDocumentType` | Anti-Overflow SQL | `documentType` de 150 caracteres (`> 64`) | `IsValid = false`, `INVALID_FORMAT` y truncado a 64 | Rechazado y truncado | PASS |
+| 41 | `CedulaValidator_OversizedStringField` | Anti-ReDoS | `nombreCompleto` de 300 caracteres (`> 200`) | Error `INVALID_FORMAT` sin evaluar regex pesada | Error `INVALID_FORMAT` | PASS |
+
+---
+
+## 4. Plan de Pruebas v2.0 — Nuevas Integraciones y Carga de Archivos
+
+> Estos casos se automatizarán en `Veridoc.Tests` conforme avance cada fase del plan definido en [Veridoc_ADR_y_Planificacion.md](Veridoc_ADR_y_Planificacion.md).
+
+### 4.1. Fase 1 — Normalización, Reglas Fiscales PA (DGI/SFEP) y Duplicidad HMAC
+
+| # | Caso de Prueba Planificado | Fase | Escenario / Entrada Ficticia | Resultado Esperado | Estado |
+| :-: | :--- | :-: | :--- | :--- | :-: |
+| 42 | `CedulaNormalizer_StripsLeadingZeros` | Fase 1 | `"08-0800-00123"` y `"01-AV-0012-00345"` | Se normalizan a `"8-800-123"` y `"1-AV-12-345"` antes de validar/hashear | PENDIENTE |
+| 43 | `Cedula_DuplicateDetectedDespiteLeadingZeros` | Fase 1 | Primera validación con `"8-800-123"`, segunda con `"08-0800-00123"` | Mismo `IDENTITY_HMAC`; segunda ejecución reporta `DUPLICATE_DOCUMENT_DETECTED` | PENDIENTE |
+| 44 | `Factura_ValidItbmsTenAndFifteenPercent` | Fase 1 | `subtotal: 100`, `itbms: 10`, `total: 110` y `subtotal: 100`, `itbms: 15`, `total: 115` | `IsValid = true` (tasas fiscales panameñas 10 % y 15 % aceptadas) | PENDIENTE |
+| 45 | `Factura_InvalidItbmsNonStandardRate` | Fase 1 | `subtotal: 100`, `itbms: 12`, `total: 112` (12 % inexistente en Panamá) | Error `INCONSISTENT_TAX_RATE` en `itbms` | PENDIENTE |
+| 46 | `PanamaRucDvValidator_ValidNaturalAndJuridicalRuc` | Fase 1 | RUCs ficticios con DV matemáticamente correcto (módulo 11 DGI) | `IsValid = true` | PENDIENTE |
+| 47 | `PanamaRucDvValidator_InvalidCheckDigit` | Fase 1 | RUC con estructura válida pero `dv` alterado | Error `INVALID_RUC_DV` en `rucEmisor` / `dv` | PENDIENTE |
+| 48 | `Factura_ValidCufeAndOfficialDgiQrUrl` | Fase 1 | `cufe` válido de 66 caracteres (`FE...`) + URL `https://dgi-fep.mef.gob.pa/...` | `IsValid = true` | PENDIENTE |
+| 49 | `Factura_SuspiciousNonOfficialQrDomain` | Fase 1 | `qrUrl: "https://factura-falsa.example.com/?chFE=..."` | Error `INVALID_DGI_QR_DOMAIN` en `qrUrl` | PENDIENTE |
+| 50 | `Factura_DuplicateCompositeKeyBlocked` | Fase 1 | Misma combinación `RUC + NumeroFactura + FechaEmision + Total` enviada dos veces | Mismo `INVOICE_COMPOSITE_HMAC`; segunda solicitud reporta `DUPLICATE_INVOICE_COMPOSITE` | PENDIENTE |
+| 51 | `Persistence_DuplicateHashesNeverStorePii` | Fase 1 | Inspección de filas creadas en `huellas_documentales` | Solo existe hash hex de 64 chars; ningún número de cédula, RUC ni monto en claro | PENDIENTE |
+
+### 4.2. Fase 2 — Capa Forense de Archivos (SHA-256, EXIF/XMP/PDF, pHash) y Seguridad Multipart
+
+| # | Caso de Prueba Planificado | Fase | Escenario / Entrada Ficticia | Resultado Esperado | Estado |
+| :-: | :--- | :-: | :--- | :--- | :-: |
+| 52 | `FileUpload_RejectsFakePdfWithInvalidMagicBytes` | Fase 2 | Archivo `.pdf` cuyos primeros bytes son texto plano o `MZ` (ejecutable) | `HTTP 415` / `400` (`UNSUPPORTED_FILE_SIGNATURE`) sin invocar parser PDF | PENDIENTE |
+| 53 | `FileUpload_RejectsOversizedFileOver10Mb` | Fase 2 | Solicitud `multipart/form-data` con archivo de `11 MB` | `HTTP 413 Payload Too Large` controlado | PENDIENTE |
+| 54 | `FileForensics_DuplicateExactSha256Blocked` | Fase 2 | Subir exactamente el mismo PDF/PNG dos veces a `/api/validations/with-file` | Segunda carga detecta `FILE_SHA256` existente y reporta `DUPLICATE_EXACT_FILE` | PENDIENTE |
+| 55 | `FileForensics_DetectsPhotoshopInExifMetadata` | Fase 2 | Imagen JPEG ficticia con tag EXIF `Software: Adobe Photoshop` en una cédula | `Warnings` contiene `FORENSIC_EDITING_SOFTWARE_DETECTED`, `riskLevel = "High"` | PENDIENTE |
+| 56 | `FileForensics_DetectsILovePdfAsMediumWarning` | Fase 2 | PDF ficticio válido con `Producer: iLovePDF` | `isValid = true` (sin falso positivo duro), `Warnings` con alerta y `riskLevel = "Medium"` | PENDIENTE |
+| 57 | `FileForensics_DetectsVisualDuplicateViaPHash` | Fase 2 | Misma imagen recomprimida/renombrada (distinto SHA-256, distancia Hamming $\le 5$) | Reporta `DUPLICATE_VISUAL_DOCUMENT` sin depender del nombre de archivo | PENDIENTE |
+| 58 | `FileForensics_CleanOriginalPdfLowRisk` | Fase 2 | PDF fiscal limpio generado sin software de edición ni duplicados previos | `isValid = true`, `riskLevel = "Low"`, `riskScore = 0`, archivo no persiste en disco | PENDIENTE |
+
+### 4.3. Fase 3 y Fase 4 — Decodificación QR/MRZ, Cruce Anti-Alteración y Extracción PDF
+
+| # | Caso de Prueba Planificado | Fase | Escenario / Entrada Ficticia | Resultado Esperado | Estado |
+| :-: | :--- | :-: | :--- | :--- | :-: |
+| 59 | `QrExtractor_ValidDgiSfepQrMatchesInvoice` | Fase 3 | Imagen/PDF con QR oficial SFEP cuyo `chFE` coincide con los campos de la factura | `forensics.qrDecoded = true`, `crossCheckMatched = true`, `isValid = true` | PENDIENTE |
+| 60 | `QrExtractor_AlteredInvoiceFailsCrossCheck` | Fase 3 | Total o RUC declarado difiere de los datos embebidos en el QR/CUFE del PDF | Error `QR_DATA_MISMATCH` (`isValid = false`, `riskLevel = "High"`) | PENDIENTE |
+| 61 | `MrzParser_ValidTd1IcaoChecksumsMatchCedula` | Fase 3 | 3 líneas MRZ TD1 válidas con dígitos de control correctos coincidiendo con frente | `forensics.mrzDecoded = true`, `crossCheckMatched = true`, `isValid = true` | PENDIENTE |
+| 62 | `MrzParser_AlteredFrontNameMismatchWithBack` | Fase 3 | Nombre o cédula del frente no coincide con el QR/MRZ del reverso | Error `IDENTITY_CROSSCHECK_MISMATCH` (`isValid = false`, `riskLevel = "High"`) | PENDIENTE |
+| 63 | `MrzParser_InvalidIcaoCheckDigitDetected` | Fase 3 | Línea MRZ con fecha o número alterado cuyo dígito verificador ICAO no cuadra | Error `INVALID_MRZ_CHECKSUM` | PENDIENTE |
+| 64 | `LocalPdfTextExtractor_ExtractsFieldsFromNativePdf` | Fase 4 | Factura electrónica PDF nativa con texto seleccionable (sin JSON manual) | Extrae `numeroFactura`, `rucEmisor`, `cufe`, `subtotal`, `itbms`, `total` y valida | PENDIENTE |
+| 65 | `DemoClient_UploadFlowEndToEndManualChecklist` | Fase 2–3 | Carga Drag & Drop (PDF factura y Anverso/Reverso cédula) en `Veridoc.DemoClient` | Muestra vista previa, `RiskScore`, `SHA-256`, alertas forenses y tabla de errores | PENDIENTE |

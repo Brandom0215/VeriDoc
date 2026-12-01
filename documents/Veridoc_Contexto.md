@@ -1,653 +1,159 @@
 # Veridoc API
 
-## Contexto general del proyecto y guía de desarrollo
+## Contexto General del Proyecto, Alcance v2.0 y Guía de Desarrollo
 
-**Documento para:** Antigravity\
-**Versión:** 1.0\
-**Estado:** Contexto inicial de desarrollo\
-**Stack principal:** C#, ASP.NET Core Web API y PostgreSQL
+**Documento para:** Equipo de Desarrollo y Antigravity\
+**Versión:** 2.0 (Evolución sobre MVP v1.0)\
+**Estado:** MVP v1.0 Implementado y Verificado | Extensión v2.0 (Antifraude, Forense de Archivos, QR/MRZ e Interfaz de Carga) Aprobada para Implementación por Fases\
+**Stack principal:** C# (.NET 10), ASP.NET Core Web API, Entity Framework Core, PostgreSQL (Supabase) y Cliente Web Ligero (HTML5 + CSS3 + JS/Fetch)
 
-------------------------------------------------------------------------
+---
 
-## 1. Propósito de este documento
+## 1. Propósito de este Documento
 
-Este archivo reúne el contexto funcional y técnico conocido de Veridoc
-API para que Antigravity pueda comprender qué se quiere construir,
-cuáles son las decisiones tomadas, qué aspectos siguen pendientes y qué
-límites debe respetar al proponer o modificar código.
+Este documento consolida la visión funcional, las decisiones técnicas confirmadas y el alcance actualizado de **Veridoc API** para guiar la evolución desde el MVP v1.0 hacia la versión **v2.0** con validación documental panameña avanzada, **Capa Forense de Integridad de Archivos** y **nueva interfaz de carga de documentos (PDF e imágenes)**.
 
-Utiliza este documento como contexto del proyecto. No asumas que una
-funcionalidad está implementada solo porque aparece descrita aquí.
-Distingue siempre entre:
+Al leer o modificar código del repositorio, distingue siempre entre:
+- **Implementado (v1.0):** ya existe en el código fuente y está cubierto por las 41 pruebas automatizadas actuales.
+- **Aprobado para v2.0 (en construcción por fases):** forma parte oficial de la nueva arquitectura y se construirá incrementalmente de Fase 1 a Fase 4.
+- **Fuera de alcance actual:** no debe incorporarse sin aprobación expresa del equipo.
 
--   **Decisión definida:** forma parte de la dirección actual del
-    proyecto.
--   **Propuesta pendiente:** debe confirmarse antes de implementarse.
--   **Fuera del MVP:** no debe desarrollarse en la primera versión.
+---
 
-Cuando falte información, pregunta o presenta una propuesta explícita
-antes de convertirla en una decisión. No inventes reglas de negocio,
-campos documentales, endpoints ni requisitos legales.
+## 2. Resumen del Proyecto y Propuesta de Valor
 
-------------------------------------------------------------------------
+**Veridoc API** es un servicio backend RESTful en **C# (.NET 10)** y **PostgreSQL** que valida documentos estructurados y archivos adjuntos (PDF e imágenes) mediante un motor determinista de reglas de negocio, controles fiscales/identitarios de Panamá y análisis forense de integridad.
 
-## 2. Resumen del proyecto
+La solución se compone de dos piezas desacopladas:
+1. **`Veridoc.API`:** Núcleo RESTful que concentra toda la lógica de negocio, análisis forense de archivos en memoria, decodificación QR/MRZ, detección de duplicados sin exponer datos personales y auditoría en PostgreSQL/Supabase.
+2. **`Veridoc.DemoClient`:** Interfaz web independiente y ligera (HTML5 + CSS3 + JS/Fetch) que permite probar tanto el envío JSON tradicional como la **nueva carga de archivos (PDF / imágenes con Drag & Drop y doble cara para cédula)**, visualizando el veredicto, errores por campo, alertas forenses, puntaje de riesgo e historial.
 
-**Veridoc API** es un servicio backend orientado a validar información
-de distintos tipos de documentos mediante reglas programadas.
+### Guardarraíl Funcional
+Veridoc comprueba únicamente las condiciones técnicas, matemáticas, estructurales y forenses expresadas en sus reglas implementadas. **No certifica autenticidad legal ante el Estado, no reemplaza la validación oficial del Tribunal Electoral ni de la DGI, y no toma decisiones financieras ni aprueba créditos.**
 
-El sistema recibirá datos estructurados en formato JSON a través de
-solicitudes HTTP. Identificará el tipo de documento, ejecutará las
-reglas correspondientes y devolverá una respuesta JSON con el resultado
-y los errores o inconsistencias detectados.
+---
 
-La solución tendrá una API REST como núcleo y una interfaz gráfica
-sencilla, desarrollada por el equipo, únicamente para demostrar el
-funcionamiento del servicio: introducir o seleccionar datos de prueba,
-enviarlos a la API y visualizar el resultado. Esta interfaz no pretende
-ser una plataforma empresarial completa ni sustituye la API como
-producto principal.
+## 3. Alcance del Proyecto (v1.0 + Evolución v2.0)
 
-La primera versión debe ser pequeña, funcional, comprobable y ampliable.
-El proyecto se desarrolla en un contexto universitario, con un equipo de
-tres integrantes y un plazo aproximado de cuatro semanas.
+### 3.1. Base Implementada (MVP v1.0)
+- API REST en ASP.NET Core (.NET 10) con arquitectura monolítica modular y patrón **Strategy** (`IDocumentValidator`).
+- Endpoints operativos: `GET /api/health`, `POST /api/validations`, `GET /api/validations/document-types`, `GET /api/validations/history`.
+- Validación JSON de `cedula_identidad` (6 reglas) y `factura_comercial` (6 reglas).
+- Seguridad endurecida: `X-Api-Key` con comparación en tiempo constante, Rate Limiting (`60 req/min` por IP), cabeceras defensivas, `X-Correlation-Id` sanitizado, límite de `64 KB` y `MaxDepth = 16` en JSON.
+- Persistencia en PostgreSQL/Supabase (`tipos_documento`, `reglas_validacion`, `validaciones`, `detalles_error`) bajo **minimización de datos (Ley 81 de 2019)**.
+- Cliente web `Veridoc.DemoClient` con formulario dinámico, editor JSON y presets de prueba.
+- Suite de 41 pruebas automatizadas en xUnit y CI en GitHub Actions.
 
-### Propuesta de valor
+### 3.2. Nuevas Integraciones Aprobadas (VeriDoc v2.0)
 
-Facilitar y automatizar comprobaciones repetitivas sobre documentos,
-como verificar campos obligatorios, formatos y consistencia de datos,
-para reducir parte del trabajo manual y ayudar a detectar errores antes
-de que continúe un proceso administrativo o empresarial.
+#### A. Capa 1 — Integridad Forense de Archivos (PDF e Imágenes)
+Antes de aceptar un archivo adjunto, el backend ejecuta el análisis forense **100 % en memoria (`Stream` / RAM)** sin guardar nunca el binario en disco:
+1. **Validación de Magic Bytes y límites:** Verifica la firma binaria real (PDF `%PDF-`, JPEG `FF D8 FF`, PNG `89 50 4E 47`) y aplica límite dedicado (`<= 10 MB`) aislado del límite JSON de `64 KB`.
+2. **Hash criptográfico (`SHA-256`):** Calcula la huella exacta del archivo. Si el hash ya existe en PostgreSQL, bloquea o marca duplicidad exacta instantánea (`DUPLICATE_EXACT_FILE`).
+3. **Análisis de Metadatos (`EXIF` / `XMP` / `PDF Info`):** Extrae campos `Creator`, `Producer`, `Software` y fechas de creación/modificación. Detecta herramientas de edición visual (`Adobe Photoshop`, `GIMP`, `Canva`, `CorelDRAW`, `iLovePDF`, editores PDF) emitiendo **alertas forenses con severidad y puntaje de riesgo** (`FORENSIC_EDITING_SOFTWARE_DETECTED`) para evitar falsos positivos en PDFs legítimos comprimidos.
+4. **Duplicidad visual (`Perceptual Hash` / `pHash`):** Calcula un hash perceptual de 64 bits sobre imágenes (o página renderizada) y compara por **distancia de Hamming** ($\le 5$ bits) contra registros previos para detectar capturas de pantalla, renombrados o recomprimidos (`DUPLICATE_VISUAL_DOCUMENT`).
 
-Veridoc no certifica la autenticidad legal de un documento, no confirma
-que la información sea verdadera en el mundo real y no toma decisiones
-comerciales o financieras. Solo comprueba las condiciones expresadas en
-las reglas implementadas.
+#### B. Fortalecimiento de Cédula Panameña (`cedula_identidad`)
+1. **Normalización previa:** Elimina ceros a la izquierda en provincia, tomo y asiento (`08-0800-00123 → 8-800-123`) antes de validar y generar huellas de duplicidad.
+2. **Sintaxis oficial y campos completos:** Mantiene validación de campos obligatorios (incluyendo soporte para `nombreCompleto` o `nombres`/`apellidos`, `numeroCedula`, `fechaNacimiento`, `fechaExpedicion`, `fechaExpiracion`, `nacionalidad`) y nomenclatura panameña oficial (`1–13`, `AV`, `PI`, `PE`, `E`, `N`).
+3. **Control de duplicidad Ley-81-safe:** Calcula `HMAC-SHA256` sobre la cédula normalizada para detectar identidades ya registradas sin almacenar el número de cédula en texto plano.
+4. **Lectura de reverso (QR / MRZ) y cruce de consistencia:** Decodifica el código QR trasero y/o la zona MRZ formato TD1 (ICAO 9303 con verificación de dígitos de control) y cruza número de cédula, nombre y fecha de nacimiento contra los datos del frente/declarados. Si hay discrepancia, reporta `IDENTITY_CROSSCHECK_MISMATCH`.
 
-------------------------------------------------------------------------
+#### C. Fortalecimiento de Factura Panameña — SFEP / DGI (`factura_comercial`)
+1. **Validación matemática ampliada de ITBMS:** Soporta las tasas fiscales vigentes en Panamá: **`0%` (exento), `7%` (general), `10%` (licores/hospedaje) y `15%` (tabaco)**, además de `subtotal + itbms == total` exacto al centavo ($\pm 0.01$).
+2. **Validación matemática de RUC y Dígito Verificador (DV):** Verifica que el `dv` corresponda matemáticamente al `rucEmisor` según el algoritmo oficial módulo 11 de la DGI de Panamá.
+3. **Extracción y validación de CUFE y QR (SFEP):** Valida la estructura oficial del **CUFE** (Código Único de Factura Electrónica, 66 caracteres `FE...`), extrae el código QR del archivo PDF/imagen verificando que apunte al dominio oficial de la DGI (`dgi-fep.mef.gob.pa`) y cruza los datos embebidos contra la factura declarada (`QR_DATA_MISMATCH`).
+4. **Control de duplicidad compuesta:** Genera una huella `HMAC-SHA256` única combinando `rucNormalizado | numeroFactura | fechaEmision | total` para bloquear intentos de cobro o carga duplicada aunque se suba primero como PDF y luego como foto escaneada (`DUPLICATE_INVOICE_COMPOSITE`).
 
-## 3. Problema y antecedentes
+#### D. Nueva Interfaz de Carga de Archivos en `Veridoc.DemoClient`
+El cliente web desacoplado evoluciona para soportar el flujo completo sin duplicar lógica de negocio:
+1. **Modo dual de entrada:** Mantiene *Formulario / JSON* y añade un **panel de Carga de Archivos (Drag & Drop + selector)** para adjuntar PDF, JPG o PNG.
+2. **Soporte anverso / reverso en Cédula:** Cuando el documento es `cedula_identidad`, habilita dos ranuras opcionales: *Frente del documento* y *Reverso (QR / MRZ)*. Para `factura_comercial`, habilita carga de *PDF o imagen de factura*.
+3. **Vista previa y metadatos locales básicos:** Muestra nombre, tipo MIME, tamaño antes de subir y valida en UI únicamente el tamaño máximo (`10 MB`) y extensión permitida; todo análisis real ocurre en `Veridoc.API`.
+4. **Panel de Resultados Enriquecido:**
+   - **Veredicto principal** (`Válido` / `Inválido` / `Válido con Alertas Forenses`).
+   - **Semáforo Forense y Risk Score (`0–100`):** Muestra `SHA-256`, `pHash`, software detectado en `EXIF/XMP/PDF` y alertas de manipulación visual.
+   - **Tabla separada de Errores de Regla (`Errors`) vs. Advertencias Forenses (`Warnings`).**
+   - **Bloque de Cruce QR / MRZ / CUFE:** Indica si el código trasero o el QR de la DGI coincidió con los datos del documento.
+   - **Historial expandible** consultado desde PostgreSQL.
 
-En procesos administrativos, empresariales y financieros es frecuente
-revisar documentos para comprobar que contienen la información requerida
-y que sus datos cumplen determinadas condiciones. La revisión manual
-puede consumir tiempo y estar expuesta a errores, especialmente cuando
-se maneja un volumen considerable de documentos.
+### 3.3. Fuera de Alcance Actual
+- Agentes de IA, LLMs o RAG.
+- Certificación legal o toma automática de decisiones crediticias/bancarias.
+- Almacenamiento permanente de imágenes o PDFs originales en disco/S3/BD.
+- Scraping no oficial contra portales gubernamentales protegidos por CAPTCHA (la consulta viva a DGI queda preparada únicamente como interfaz `IDgiVerificationClient` para integración futura vía PAC autorizado).
+- Arquitectura de múltiples microservicios, colas de mensajes o gRPC.
 
-La idea se reforzó mediante una consulta exploratoria a una persona que
-participa en la revisión de documentación para trámites de préstamos
-bancarios. La persona explicó que comprueba si los documentos de los
-clientes cumplen los requisitos del proceso y consideró que una
-herramienta de este tipo podría ser útil para organizaciones que manejan
-muchas facturas.
+---
 
-Esta conversación es evidencia exploratoria, no una validación
-concluyente del mercado. No se ha demostrado todavía cuánto tiempo se
-ahorraría, qué soluciones existentes utilizan las empresas ni cuál sería
-la demanda comercial.
+## 4. Contratos de API (v1.0 y v2.0)
 
-------------------------------------------------------------------------
+### 4.1. Endpoints del Sistema
 
-## 4. Usuarios y actores
+| Método | Ruta | Autenticación | Contenido / Límite | Estado | Descripción |
+| :--- | :--- | :--- | :--- | :---: | :--- |
+| `GET` | `/api/health` | Público | — | v1.0 | Estado operativo de la API. |
+| `POST` | `/api/validations` | `X-Api-Key` | `application/json` (`<= 64 KB`) | v1.0 + Fase 1 | Validación de datos estructurados JSON y duplicidad HMAC. |
+| `POST` | `/api/validations/with-file` | `X-Api-Key` | `multipart/form-data` (`<= 10 MB`) | v2.0 (Fase 2–3) | Validación combinada: análisis forense + QR/MRZ + reglas de negocio. |
+| `GET` | `/api/validations/document-types` | `X-Api-Key` | JSON | v1.0 + v2.0 | Catálogo vivo de tipos documentales y reglas activas. |
+| `GET` | `/api/validations/history` | `X-Api-Key` | JSON (`limit=1..100`) | v1.0 + v2.0 | Historial de auditoría y nivel de riesgo sin PII. |
 
-1.  **Empresa o usuario consumidor:** necesita comprobar que ciertos
-    documentos cumplen reglas definidas. Envía datos a la API y recibe
-    el resultado.
-2.  **Sistema cliente / desarrollador integrador:** integra la API desde
-    una aplicación web, móvil o de escritorio mediante HTTP y JSON.
-3.  **Administrador:** rol previsto para gestionar accesos o
-    configuración si esas capacidades se incorporan. Su alcance exacto
-    está pendiente.
-4.  **Equipo de desarrollo:** tres integrantes responsables del
-    análisis, implementación, pruebas, documentación e integración.
+### 4.2. Contrato de Respuesta Unificado (`ValidationResponseDto` v2.0)
 
-La interfaz gráfica propia será una interfaz de demostración del
-prototipo. No debe confundirse con una aplicación empresarial completa
-ni asumirse que tendrá gestión de usuarios o funciones administrativas
-avanzadas.
-
-------------------------------------------------------------------------
-
-## 5. Objetivos
-
-### Objetivo general
-
-Desarrollar, en aproximadamente cuatro semanas, una primera versión
-funcional de Veridoc API con C#, ASP.NET Core Web API y PostgreSQL,
-capaz de validar al menos dos tipos de documentos mediante reglas
-definidas y devolver resultados en JSON.
-
-### Objetivos específicos propuestos
-
--   Seleccionar dos tipos de documentos y definir al menos cinco reglas
-    por cada tipo.
--   Implementar endpoints para recibir datos JSON, ejecutar validaciones
-    y devolver resultados.
--   Conectar PostgreSQL para almacenar los registros que finalmente se
-    definan como necesarios.
--   Preparar al menos 30 casos de prueba con resultados esperados.
--   Aspirar a un mínimo de 95 % de resultados correctos en el conjunto
-    de pruebas definido.
--   Documentar los endpoints con OpenAPI/Swagger.
--   Crear una interfaz de demostración para enviar datos y mostrar los
-    resultados.
-
-Los porcentajes y cantidades anteriores son metas de evaluación, no
-resultados ya obtenidos.
-
-------------------------------------------------------------------------
-
-## 6. Alcance del MVP
-
-### Incluido
-
--   API REST desarrollada en C# y ASP.NET Core Web API.
--   Recepción de datos estructurados en JSON mediante HTTP.
--   Soporte inicial para al menos dos tipos de documentos.
--   Reglas de validación específicas por tipo de documento.
--   Comprobación de campos obligatorios, formatos e inconsistencias que
-    puedan expresarse mediante reglas.
--   Respuesta JSON clara con el resultado y los errores detectados.
--   Integración con PostgreSQL para los datos que se decida persistir.
--   Manejo controlado de entradas inválidas y errores técnicos.
--   Documentación OpenAPI/Swagger.
--   Pruebas unitarias, de integración y casos funcionales.
--   Interfaz gráfica sencilla para demostrar el flujo de uso de la API.
-
-### Fuera del MVP
-
--   Agentes de inteligencia artificial o modelos de lenguaje.
--   RAG, MCP u orquestación de agentes.
--   OCR o reconocimiento óptico de caracteres.
--   Lectura o extracción automática de información desde PDF o imágenes.
--   Integraciones con bancos, sistemas contables u otros proveedores
-    externos.
--   Aplicación web o móvil empresarial completa.
--   Aprobación de préstamos, decisiones financieras o certificación de
-    autenticidad legal.
--   Arquitectura distribuida con varios microservicios, colas de
-    mensajes, gRPC o API Gateway.
-
-No agregues estas funciones al MVP salvo que el responsable del proyecto
-y el asesor académico cambien expresamente el alcance.
-
-------------------------------------------------------------------------
-
-## 7. Tecnologías y decisiones técnicas actuales
-
-  Área                       Decisión actual
-  -------------------------- ----------------------------------------------
-  Lenguaje backend           C# (.NET 10)
-  Framework backend          ASP.NET Core Web API
-  IDE                        Visual Studio
-  Base de datos              PostgreSQL (local / docker-compose opcional)
-  Comunicación               REST sobre HTTP/HTTPS
-  Formato de intercambio     JSON
-  Documentación API          OpenAPI/Swagger
-  Control de versiones       Git y GitHub
-  Interfaz de demostración   Web ligera (HTML + CSS + JS/Fetch)
-  Autenticación MVP          Cabecera HTTP `X-Api-Key`
-  ORM                        Entity Framework Core (`Npgsql.EntityFrameworkCore.PostgreSQL`)
-  Pruebas                    xUnit (`Veridoc.Tests`)
-
-### Arquitectura general
-
-La primera versión tendrá un único servicio backend. El módulo de
-validación será parte de la misma API, no un microservicio
-independiente. PostgreSQL será el almacenamiento de datos, no un
-microservicio.
-
-Flujo conceptual:
-
-1.  La interfaz de demostración o un sistema cliente envía una solicitud
-    HTTP con datos JSON.
-2.  Un endpoint recibe y valida la estructura de entrada.
-3.  La API identifica el tipo de documento.
-4.  El módulo de validación ejecuta las reglas correspondientes.
-5.  Cuando sea necesario, la API consulta o registra datos en
-    PostgreSQL.
-6.  La API devuelve una respuesta JSON con el resultado o un error
-    técnico controlado.
-7.  La interfaz de demostración presenta la respuesta al usuario.
-
-### Diagrama textual simplificado
-
-``` text
-[Interfaz de demostración / Sistema cliente]
-                 |
-                 | HTTP/HTTPS + JSON
-                 v
-          [Veridoc.API]
-                 |
-        [Endpoints / Controllers]
-                 |
-       [Validación de entrada]
-                 |
-       [Módulo de validación]
-                 |
-       [Reglas por tipo documental]
-                 |
-          [Acceso a datos]
-                 |
-            [PostgreSQL]
-
-La API devuelve JSON al cliente.
-```
-
-------------------------------------------------------------------------
-
-## 8. Reglas de diseño y organización del código
-
-Mantén responsabilidades separadas. Evita colocar toda la lógica dentro
-de `Program.cs` o de los controladores.
-
-Estructura inicial sugerida para la solución:
-
-``` text
-Veridoc/
-├── Veridoc.API/
-│   ├── Controllers/
-│   ├── DTOs/
-│   ├── Models/
-│   ├── Services/
-│   ├── Validators/
-│   ├── Data/
-│   ├── Properties/
-│   ├── Program.cs
-│   ├── appsettings.json
-│   └── Veridoc.API.csproj
-├── Veridoc.Tests/          # Proyecto de pruebas, cuando se cree
-├── docs/
-├── .gitignore
-└── Veridoc.sln
-```
-
-La estructura puede ajustarse cuando se conozcan las necesidades reales.
-No crees capas, proyectos o abstracciones innecesarias solo por seguir
-una arquitectura de moda.
-
-### Criterios de implementación
-
--   Usa nombres claros y consistentes.
--   Mantén los controladores delgados: reciben solicitudes, delegan el
-    trabajo y devuelven respuestas HTTP.
--   Coloca la lógica de negocio en servicios o componentes de
-    validación.
--   Utiliza DTOs para definir los contratos de entrada y salida de la
-    API.
--   Separa los modelos de dominio de los modelos de transporte cuando
-    tenga sentido.
--   Centraliza y documenta las reglas de validación.
--   Maneja excepciones y errores de forma controlada.
--   Devuelve códigos HTTP apropiados y respuestas JSON consistentes.
--   Evita duplicar reglas entre controladores y servicios.
--   Escribe código comprensible para estudiantes que deben poder
-    explicarlo y mantenerlo.
--   No introduzcas dependencias NuGet sin explicar su propósito y
-    necesidad.
-
-------------------------------------------------------------------------
-
-## 9. Contrato conceptual de validación
-
-Todavía no están definidos los nombres finales de endpoints ni el
-esquema exacto de cada documento. Como orientación, una operación de
-validación podría recibir:
-
-``` json
+```json
 {
-  "documentType": "tipo_por_definir",
-  "document": {
-    "campoEjemplo": "valor"
-  }
-}
-```
-
-Y devolver una respuesta conceptual como:
-
-``` json
-{
-  "isValid": false,
-  "documentType": "tipo_por_definir",
-  "errors": [
+  "isValid": true,
+  "documentType": "factura_comercial",
+  "validatedAtUtc": "2026-11-30T20:00:00Z",
+  "riskLevel": "Medium",
+  "riskScore": 35,
+  "forensics": {
+    "fileSha256": "e3b0c44298fc1c149afbf4c8996fb924...",
+    "perceptualHash": "f8e4c2a190b7d31e",
+    "detectedSoftware": "iLovePDF",
+    "qrDecoded": true,
+    "mrzDecoded": false,
+    "crossCheckMatched": true
+  },
+  "errors": [],
+  "warnings": [
     {
-      "field": "campoEjemplo",
-      "code": "REQUIRED_FIELD",
-      "message": "El campo es obligatorio."
+      "field": "file.metadata",
+      "code": "FORENSIC_EDITING_SOFTWARE_DETECTED",
+      "severity": "Warning",
+      "message": "El archivo presenta metadatos del procesador 'iLovePDF'. Se recomienda revisión visual."
     }
   ]
 }
 ```
 
-Estos ejemplos son ilustrativos. No representan todavía un contrato
-aprobado. Antes de implementar contratos definitivos, hay que decidir
-los dos tipos de documentos, sus campos y las reglas concretas.
-
-### Diferencia importante: resultado inválido vs. error técnico
-
--   **Documento no válido:** la solicitud tiene una estructura
-    procesable, pero los datos no cumplen una o más reglas. La API debe
-    devolver el resultado de validación y los errores correspondientes.
--   **Solicitud mal formada:** el JSON o la estructura de entrada no
-    puede procesarse correctamente. La API debe devolver un error de
-    solicitud apropiado.
--   **Error técnico:** ocurrió un problema interno, de configuración o
-    de conexión a PostgreSQL. La API debe devolver un error controlado
-    sin exponer detalles sensibles.
-
-No confundas un documento que no cumple las reglas con una caída o fallo
-del sistema.
-
-------------------------------------------------------------------------
-
-## 10. Datos y persistencia
-
-PostgreSQL es la base de datos prevista. Sin embargo, el modelo
-definitivo todavía debe diseñarse según las reglas y necesidades del
-MVP.
-
-Entidades que podrían evaluarse:
-
--   **TipoDocumento:** identifica las clases de documentos soportadas.
--   **ReglaValidacion:** representa las reglas asociadas a un tipo de
-    documento.
--   **Validacion:** representa una ejecución de validación.
--   **DetalleError / ResultadoValidacion:** podría representar los
-    errores encontrados, si conviene almacenarlos por separado.
-
-No crees todas estas tablas automáticamente. Primero define si las
-reglas serán almacenadas en la base de datos o configuradas en código, y
-si se guardará historial de validaciones. El almacenamiento de
-documentos completos no está decidido y no debe asumirse.
-
-### Datos sensibles
-
-Los documentos podrían contener nombres, identificaciones, correos,
-teléfonos, montos u otra información personal, financiera o comercial.
-Aplica minimización de datos: almacena únicamente lo necesario para el
-funcionamiento definido.
-
-Utiliza datos ficticios en las pruebas. No guardes documentos completos,
-credenciales ni información personal real en logs, ejemplos,
-repositorios o capturas.
-
-El contexto legal considerado para Panamá incluye la Ley 81 de 2019
-sobre Protección de Datos Personales y su reglamentación. Cualquier
-tratamiento real debe revisarse según el uso concreto y las obligaciones
-aplicables.
-
-------------------------------------------------------------------------
-
-## 11. Seguridad
-
-La seguridad debe diseñarse desde el inicio, aunque algunas funciones se
-implementen después.
-
--   No subas contraseñas, tokens, cadenas de conexión privadas ni claves
-    al repositorio.
--   Mantén secretos fuera del código fuente, usando variables de entorno
-    o mecanismos seguros de configuración.
--   No expongas secretos en mensajes de error ni logs.
--   Valida todas las entradas.
--   Usa consultas parametrizadas o un ORM configurado correctamente.
--   Utiliza HTTPS cuando el servicio se exponga fuera del entorno local.
--   Define autenticación y autorización antes de permitir acceso real a
-    clientes externos.
--   Aplica el principio de mínimo privilegio.
--   No afirmes que el sistema es seguro sin haber probado sus controles.
-
-La autenticación concreta y el modelo de permisos siguen pendientes de
-definición.
-
-------------------------------------------------------------------------
-
-## 12. Interfaz de demostración
-
-El equipo construirá una interfaz propia y sencilla para mostrar el
-funcionamiento del proyecto. Su propósito es permitir que un evaluador o
-usuario de prueba:
-
-1.  Seleccione el tipo de documento disponible.
-2.  Introduzca los datos de ejemplo requeridos.
-3.  Envíe la información a la API.
-4.  Visualice si el documento cumple las reglas.
-5.  Consulte los campos con errores o inconsistencias.
-
-La interfaz debe consumir los endpoints de Veridoc API. No debe duplicar
-la lógica de validación: las reglas deben ejecutarse en el backend. La
-tecnología de frontend está pendiente de elección.
-
-No se requiere diseñar una plataforma empresarial completa, gestión
-avanzada de usuarios ni múltiples aplicaciones para distintas
-plataformas.
-
-------------------------------------------------------------------------
-
-## 13. Pruebas y criterios de calidad
-
-Se propone preparar al menos 30 casos de prueba con documentos
-ficticios. Deben incluir, como mínimo:
-
--   Documento válido.
--   Campo obligatorio ausente.
--   Campo con formato incorrecto.
--   Valor fuera de los límites definidos por una regla.
--   Inconsistencia entre campos.
--   Tipo de documento no soportado.
--   JSON mal formado.
--   Error de conexión a la base de datos, cuando la persistencia esté
-    implementada.
-
-Meta propuesta: al menos 95 % de resultados correctos en el conjunto de
-pruebas definido. Esta cifra debe calcularse con resultados esperados y
-obtenidos, no estimarse.
-
-También se planteó como objetivo de rendimiento que el 95 % de las
-solicitudes responda en menos de 500 ms bajo condiciones de prueba
-definidas. No es un resultado garantizado ni medido todavía.
-
-### Guardarraíles funcionales
-
--   El sistema solo debe informar errores definidos por reglas
-    implementadas.
--   No debe inventar datos ni completar automáticamente información
-    ausente.
--   No debe afirmar que un documento es auténtico o legalmente válido.
--   No debe aprobar préstamos ni tomar decisiones financieras.
--   Debe distinguir errores de validación de errores técnicos.
--   Debe devolver mensajes claros sin filtrar información interna.
-
-No hay agentes de IA en el MVP, por lo que no hay evals de agentes,
-alucinaciones de modelos ni proveedor de IA que monitorear. Las pruebas
-aplicables son las de la API y su motor de reglas.
-
-------------------------------------------------------------------------
-
-## 14. Despliegue, operación y observabilidad
-
-Durante el desarrollo, la aplicación se ejecutará localmente desde
-Visual Studio. Se evaluará Docker si facilita que los integrantes
-ejecuten el mismo entorno. El despliegue en nube dependerá del tiempo y
-los recursos disponibles.
-
-Se propone utilizar GitHub para el control de versiones y evaluar GitHub
-Actions para ejecutar compilación y pruebas automáticamente. CI/CD no
-debe darse por implementado hasta configurarlo y comprobarlo.
-
-Registros y métricas iniciales sugeridas:
-
--   Solicitudes recibidas.
--   Cantidad de validaciones realizadas.
--   Errores de validación.
--   Errores técnicos.
--   Tiempos de respuesta.
--   Fallos de conexión con PostgreSQL.
-
-Los logs deben evitar información personal y documental innecesaria.
-Puede utilizarse un identificador de correlación por solicitud para
-facilitar el diagnóstico.
-
-------------------------------------------------------------------------
-
-## 15. Plan de trabajo propuesto
-
-Equipo: tres integrantes. Plazo aproximado: cuatro semanas.
-
-  -----------------------------------------------------------------------
-  Semana                  Actividades             Hito
-  ----------------------- ----------------------- -----------------------
-  1                       Seleccionar dos tipos   Requisitos y diseño
-                          de documentos, definir  inicial definidos.
-                          campos y al menos cinco 
-                          reglas por tipo,        
-                          diseñar modelo de datos 
-                          y contratos iniciales.  
-
-  2                       Crear endpoints, DTOs y API recibe JSON y
-                          módulo de validación;   valida los primeros
-                          implementar primeras    casos.
-                          reglas.                 
-
-  3                       Completar reglas,       Flujo integrado de
-                          integrar PostgreSQL si  extremo a extremo.
-                          aplica, construir       
-                          interfaz de             
-                          demostración y          
-                          documentar endpoints.   
-
-  4                       Ejecutar pruebas,       Prototipo y entregables
-                          corregir errores,       listos.
-                          revisar seguridad,      
-                          completar documentación 
-                          y preparar              
-                          demostración.           
-  -----------------------------------------------------------------------
-
-Distribución inicial sugerida de responsabilidades:
-
--   Integrante 1: backend, estructura de API y endpoints.
--   Integrante 2: reglas de validación y diseño/integración de
-    PostgreSQL.
--   Integrante 3: pruebas, documentación e interfaz de demostración.
-
-Los tres integrantes deben revisar e integrar el trabajo. Los roles
-pueden ajustarse según habilidades y disponibilidad.
-
-------------------------------------------------------------------------
-
-## 16. Riesgos principales
-
-  -----------------------------------------------------------------------
-  Riesgo                              Mitigación
-  ----------------------------------- -----------------------------------
-  Retraso en el desarrollo            Priorizar el MVP, dividir tareas y
-                                      posponer mejoras opcionales.
-
-  Reglas incorrectas                  Definir reglas con ejemplos y
-                                      probar casos válidos e inválidos.
-
-  Problemas con PostgreSQL            Probar la conexión temprano y
-                                      manejar fallos de forma controlada.
-
-  Conflictos o pérdida de cambios     Utilizar Git, ramas cuando convenga
-                                      y revisar integraciones.
-
-  Exposición de información sensible  Usar datos ficticios, proteger
-                                      secretos y minimizar logs.
-
-  Alcance demasiado amplio            No agregar OCR, IA, integraciones
-                                      externas ni funciones no aprobadas
-                                      al MVP.
-  -----------------------------------------------------------------------
-
-------------------------------------------------------------------------
-
-## 17. Entregables esperados
-
--   Código fuente de Veridoc API.
--   Solución de Visual Studio.
--   Base de datos y esquema, según el diseño final.
--   Endpoints documentados mediante OpenAPI/Swagger.
--   Reglas para al menos dos tipos de documentos.
--   Interfaz gráfica sencilla de demostración.
--   Casos de prueba y resultados obtenidos.
--   Diagrama C4 de contexto, contenedores y componentes.
--   Diagrama de flujo de validación.
--   Modelo entidad-relación o de dominio.
--   Registro de decisiones de arquitectura (ADR).
--   Registro de riesgos y cronograma.
--   Documento de visión y documentación técnica.
-
-Los diagramas y documentos deben reflejar el sistema real. No documentes
-como implementada una funcionalidad que solo está planificada.
-
-------------------------------------------------------------------------
-
-## 18. Decisiones confirmadas para el diseño del MVP
-
-1.  **Tipos de documentos del MVP:**
-    -   `cedula_identidad` (Cédula de Identidad / Datos Personales).
-    -   `factura_comercial` (Factura Comercial).
-2.  **Campos por tipo de documento:**
-    -   **Cédula de Identidad (`cedula_identidad`):** `numeroCedula`, `nombreCompleto`, `fechaNacimiento`, `fechaExpedicion`, `fechaExpiracion`, `nacionalidad`.
-    -   **Factura Comercial (`factura_comercial`):** `numeroFactura`, `rucEmisor`, `nombreCliente`, `fechaEmision`, `fechaVencimiento`, `subtotal`, `itbms`, `total`, `moneda`.
-3.  **Reglas de validación (6 por tipo):**
-    -   **Cédula de Identidad:** (1) Campos obligatorios (`REQUIRED_FIELD`), (2) Formato de cédula panameña (`INVALID_CEDULA_FORMAT`), (3) Fecha de nacimiento válida y no futura (`INVALID_BIRTH_DATE`), (4) Mayoría de edad $\ge 18$ años (`UNDERAGE_HOLDER`), (5) Consistencia `fechaExpiracion > fechaExpedicion > fechaNacimiento` (`INCONSISTENT_ISSUE_EXPIRY_DATES`), (6) Documento vigente `fechaExpiracion >= hoy` (`DOCUMENT_EXPIRED`).
-    -   **Factura Comercial:** (1) Campos obligatorios (`REQUIRED_FIELD`), (2) Formato de factura `FAC-XXXX`, RUC y moneda `USD`/`PAB` (`INVALID_FORMAT`), (3) Límites de montos `subtotal > 0`, `itbms >= 0`, `total > 0` (`OUT_OF_RANGE_AMOUNT`), (4) Consistencia aritmética `subtotal + itbms == total` (`INCONSISTENT_TOTAL`), (5) Impuesto congruente al 0% o 7% del subtotal (`INCONSISTENT_TAX_RATE`), (6) Consistencia de fechas `fechaVencimiento >= fechaEmision` y emisión no futura (`INCONSISTENT_INVOICE_DATES`).
-4.  **Ubicación de las reglas:** Híbrido: lógica de evaluación en código C# (`Validators/`) y catálogo/metadatos registrados en PostgreSQL (`TipoDocumento`, `ReglaValidacion`).
-5.  **Almacenamiento de historial:** Sí, se almacenan los registros de ejecuciones de validación (`Validacion`) y sus errores (`DetalleError`).
-6.  **Privacidad y minimización de datos (Ley 81 de 2019):** Solo se almacena el resultado de validación y los códigos/campos de error; **no** se almacena el JSON del documento completo.
-7.  **Mecanismo de autenticación del MVP:** API Key enviada en cabecera HTTP (`X-Api-Key`), configurada fuera del código fuente.
-8.  **Tecnología de la interfaz de demostración:** Cliente web ligero en HTML + CSS + JavaScript (`fetch`).
-9.  **Acceso a datos (ORM):** Entity Framework Core con el proveedor `Npgsql.EntityFrameworkCore.PostgreSQL`.
-10. **Entorno de base de datos y pruebas:** PostgreSQL local con `docker-compose.yml` opcional en el repositorio, y proyecto de pruebas `Veridoc.Tests` con **xUnit**.
-
-------------------------------------------------------------------------
-
-## 19. Instrucciones para Antigravity
-
-Actúa como asistente de desarrollo de software y colaborador técnico del
-proyecto Veridoc API.
+### Diferencia entre Error de Negocio, Alerta Forense y Error Técnico
+- **Error de Negocio (`Errors`, HTTP `200 OK`, `isValid: false`):** Incumplimiento objetivo de reglas (campo faltante, DV inválido, suma matemática incorrecta, documento vencido, duplicidad exacta/compuesta, discrepancia QR/MRZ).
+- **Alerta Forense (`Warnings`, HTTP `200 OK`, `riskLevel` elevado):** Indicadores heurísticos de posible edición (ej. `iLovePDF`, `Canva`, fechas EXIF alteradas) que elevan el `riskScore` para revisión humana sin generar falsos rechazos automáticos.
+- **Solicitud Inválida (HTTP `400` / `413` / `415`):** JSON mal formado, archivo corrupto, Magic Bytes no permitidos o tamaño superior a `10 MB`.
+- **Error Técnico (HTTP `500`):** Fallo inesperado o de base de datos, siempre envuelto en `ApiErrorResponseDto` con `CorrelationId` y sin filtrar secretos.
+
+---
+
+## 5. Privacidad, Seguridad y Cumplimiento (Ley 81 de 2019 — Panamá)
+
+1. **Procesamiento de archivos 100 % en memoria:** Los PDFs e imágenes recibidos en `/api/validations/with-file` se leen en `MemoryStream`, se analizan y se descartan al finalizar la petición. Nunca se escriben en disco ni se almacenan en PostgreSQL.
+2. **Minimización de datos y seudonimización:** Para detectar duplicados de identidad o facturas sin guardar datos personales en claro, se persisten únicamente **huellas criptográficas `HMAC-SHA256`** (con clave secreta de servidor fuera de Git), `SHA-256` del archivo y `pHash` de 64 bits.
+3. **Hardening HTTP:**
+   - Límite de `64 KB` preservado para rutas JSON; límite de `10 MB` restringido exclusivamente a `POST /api/validations/with-file`.
+   - Validación estricta de **Magic Bytes** antes de invocar librerías de imágenes o PDF.
+   - Autenticación `X-Api-Key` en tiempo constante, Rate Limiting por IP y cabeceras de seguridad (`CSP`, `X-Content-Type-Options`, `X-Frame-Options`, `no-store`).
+4. **Datos de prueba 100 % ficticios:** Ningún caso de prueba, archivo de ejemplo, log o captura del repositorio debe contener cédulas, RUCs o facturas reales de personas o empresas.
+
+---
+
+## 6. Reglas de Diseño e Instrucciones para Antigravity
 
 Al trabajar en este repositorio:
-
-1.  Lee este documento y revisa el código existente antes de proponer
-    cambios.
-2.  Respeta las tecnologías y el alcance descritos.
-3.  No reemplaces ni reorganices archivos existentes sin explicar
-    primero por qué es necesario.
-4.  Antes de implementar una funcionalidad ambigua, identifica qué
-    decisión falta y pregunta o presenta opciones.
-5.  Divide el trabajo en pasos pequeños y verificables.
-6.  Explica qué archivos crearás o modificarás y cuál será su
-    responsabilidad.
-7.  Escribe código legible, mantenible y apropiado para un proyecto
-    universitario que el equipo debe comprender y defender.
-8.  No agregues paquetes, servicios, patrones o capas sin justificar su
-    utilidad.
-9.  Ejecuta o indica cómo ejecutar compilación y pruebas después de
-    cambios importantes.
-10. No afirmes que una prueba pasó si no se ejecutó.
-11. No inventes datos de documentos ni reglas de negocio.
-12. No agregues IA, OCR, lectura de PDF, integraciones bancarias ni
-    microservicios adicionales al MVP.
-13. Mantén la lógica de validación en el backend; la interfaz solo debe
-    consumir la API.
-14. Protege credenciales y datos sensibles.
-15. Actualiza la documentación cuando una decisión se confirme o cambie.
-
-### Forma de trabajo preferida
-
-Para cada tarea:
-
--   Explica brevemente el objetivo.
--   Indica los archivos que se crearán o modificarán.
--   Presenta la implementación por partes.
--   Explica cómo ejecutarla y probarla.
--   Señala errores, limitaciones y decisiones pendientes.
--   Espera confirmación antes de avanzar a cambios grandes o
-    irreversibles.
-
-**Prioridad principal:** construir primero un MVP funcional,
-comprensible y verificable. La simplicidad bien diseñada es preferible a
-una arquitectura innecesariamente compleja.
+1. Mantén compatibilidad retroactiva con los contratos de v1.0 y las 41 pruebas existentes.
+2. Divide toda evolución de v2.0 en las 4 fases definidas en [Veridoc_ADR_y_Planificacion.md](Veridoc_ADR_y_Planificacion.md).
+3. Mantén controladores delgados; separa responsabilidades en `Validators/`, `Forensics/`, `Extraction/`, `Services/` y `Data/`.
+4. Justifica cada paquete NuGet nuevo y prefiere librerías puras de .NET multiplataforma (`MetadataExtractor`, `UglyToad.PdfPig`, `SixLabors.ImageSharp`, `CoenM.ImageSharp.ImageHash`, `ZXing.Net`).
+5. Nunca dupliques lógica de validación ni forense en `Veridoc.DemoClient`; el frontend solo sube archivos/datos y renderiza la respuesta de `Veridoc.API`.
+6. Nunca afirmes que una funcionalidad o prueba pasó sin haberla ejecutado con `dotnet test Veridoc.slnx`.
+7. Protege siempre la Ley 81 de 2019: cero PII en logs, cero archivos originales persistidos, solo hashes y metadatos de auditoría.
