@@ -40,6 +40,13 @@ public class ValidationResponseDto
     public ForensicsReportDto? Forensics { get; set; }
 
     /// <summary>
+    /// Campos extraídos automáticamente desde un PDF nativo u OCR para autocompletar el cliente.
+    /// Solo viaja en la respuesta HTTP y nunca se persiste en base de datos ni logs (Ley 81 de 2019).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, object?>? ExtractedDocument { get; set; }
+
+    /// <summary>
     /// Lista detallada de los errores o inconsistencias encontrados en el documento.
     /// Si <see cref="IsValid"/> es <c>true</c>, esta colección estará vacía.
     /// </summary>

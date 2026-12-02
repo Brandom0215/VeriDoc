@@ -79,7 +79,33 @@ public sealed class FileForensicsAnalysisResult
     /// Huellas candidatas (<c>FILE_SHA256</c>, <c>IMAGE_PHASH</c>) listas para persistir si la validación global resulta válida.
     /// </summary>
     public List<PendingFileFingerprint> PendingFingerprints { get; init; } = new();
+
+    /// <summary>
+    /// Indica si algún archivo fue bloqueado por seguridad (malware o contenido activo en PDF).
+    /// </summary>
+    public bool HasSecurityBlock { get; init; }
+
+    /// <summary>
+    /// Buffer en RAM del archivo principal validado para reutilizar en extracción QR/MRZ sin releer el stream.
+    /// </summary>
+    public ValidatedFileBuffer? PrimaryBuffer { get; init; }
+
+    /// <summary>
+    /// Buffer en RAM del archivo de reverso validado (opcional en cédula).
+    /// </summary>
+    public ValidatedFileBuffer? BackBuffer { get; init; }
 }
+
+/// <summary>
+/// Bytes en memoria de un archivo que ya superó Magic Bytes, malware, dimensiones y análisis de PDF activo.
+/// </summary>
+/// <param name="Bytes">Contenido binario en RAM (descartable al finalizar la solicitud).</param>
+/// <param name="MimeType">Tipo MIME real detectado por firma binaria.</param>
+/// <param name="FieldName">Nombre del campo de origen (<c>file</c> o <c>backFile</c>).</param>
+public sealed record ValidatedFileBuffer(
+    byte[] Bytes,
+    string MimeType,
+    string FieldName);
 
 /// <summary>
 /// Huella criptográfica o perceptual generada durante el análisis de archivos en RAM.

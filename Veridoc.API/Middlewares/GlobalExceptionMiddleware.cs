@@ -1,7 +1,6 @@
 using System.Net;
-using System.Text.Json;
 using System.Text.RegularExpressions;
-using Veridoc.API.DTOs;
+using Veridoc.API.Feedback;
 
 namespace Veridoc.API.Middlewares;
 
@@ -47,6 +46,21 @@ public partial class GlobalExceptionMiddleware
         {
             await _next(context);
         }
+        catch (DatabaseUnavailableException dbEx)
+        {
+            _logger.LogWarning(
+                dbEx,
+                "Base de datos no disponible en {Method} {Path}. CorrelationId: {CorrelationId}",
+                context.Request.Method,
+                context.Request.Path,
+                correlationId);
+
+            await ApiErrorFactory.WriteErrorAsync(
+                context,
+                StatusCodes.Status503ServiceUnavailable,
+                FeedbackCodes.DatabaseUnavailable,
+                correlationId);
+        }
         catch (BadHttpRequestException badReqEx)
         {
             _logger.LogWarning(
@@ -61,7 +75,7 @@ public partial class GlobalExceptionMiddleware
         }
         catch (Exception ex)
         {
-            // Se registra únicamente el tipo de fallo y el CorrelationId sanitizado; nunca el cuerpo del documento (Ley 81 de 2019).
+            // Registra solo tipo de fallo y CorrelationId sanitizado (Ley 81 de 2019)
             _logger.LogError(
                 ex,
                 "Error técnico no controlado al procesar {Method} {Path}. CorrelationId: {CorrelationId}",
@@ -69,7 +83,11 @@ public partial class GlobalExceptionMiddleware
                 context.Request.Path,
                 correlationId);
 
-            await HandleExceptionAsync(context, correlationId);
+            await ApiErrorFactory.WriteErrorAsync(
+                context,
+                (int)HttpStatusCode.InternalServerError,
+                FeedbackCodes.InternalServerError,
+                correlationId);
         }
     }
 
@@ -93,82 +111,24 @@ public partial class GlobalExceptionMiddleware
         return context.TraceIdentifier;
     }
 
-    /// <summary>
-    /// Construye y escribe en la respuesta HTTP un error técnico controlado con código de estado 500.
-    /// </summary>
-    private static async Task HandleExceptionAsync(HttpContext context, string correlationId)
-    {
-        if (context.Response.HasStarted)
-        {
-            return;
-        }
-
-        context.Response.Clear();
-        context.Response.StatusCode = (int)HttpStatusCode.InternalServerError;
-        context.Response.ContentType = "application/json; charset=utf-8";
-
-        var errorResponse = new ApiErrorResponseDto
-        {
-            ErrorCode = "INTERNAL_SERVER_ERROR",
-            Message = "Ocurrió un error técnico interno al procesar la solicitud. Por favor, intente nuevamente más tarde.",
-            CorrelationId = correlationId,
-            TimestampUtc = DateTime.UtcNow
-        };
-
-        var jsonOptions = new JsonSerializerOptions
-        {
-            PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-        };
-
-        await context.Response.WriteAsync(JsonSerializer.Serialize(errorResponse, jsonOptions));
-    }
-
     private static async Task HandleBadHttpRequestAsync(
         HttpContext context,
         BadHttpRequestException exception,
         string correlationId)
     {
-        if (context.Response.HasStarted)
-        {
-            return;
-        }
-
         int statusCode = exception.StatusCode is StatusCodes.Status413PayloadTooLarge
             or StatusCodes.Status415UnsupportedMediaType
             or StatusCodes.Status400BadRequest
             ? exception.StatusCode
             : StatusCodes.Status400BadRequest;
 
-        (string errorCode, string message) = statusCode switch
+        string errorCode = statusCode switch
         {
-            StatusCodes.Status413PayloadTooLarge => (
-                "PAYLOAD_TOO_LARGE",
-                "La solicitud excede el tamaño máximo permitido (10 MB)."),
-            StatusCodes.Status415UnsupportedMediaType => (
-                "UNSUPPORTED_MEDIA_TYPE",
-                "El tipo de contenido de la solicitud no está soportado."),
-            _ => (
-                "INVALID_REQUEST_FORMAT",
-                "La solicitud HTTP no pudo procesarse correctamente.")
+            StatusCodes.Status413PayloadTooLarge => FeedbackCodes.PayloadTooLarge,
+            StatusCodes.Status415UnsupportedMediaType => FeedbackCodes.UnsupportedMediaType,
+            _ => FeedbackCodes.InvalidRequestFormat
         };
 
-        context.Response.Clear();
-        context.Response.StatusCode = statusCode;
-        context.Response.ContentType = "application/json; charset=utf-8";
-
-        var errorResponse = new ApiErrorResponseDto
-        {
-            ErrorCode = errorCode,
-            Message = message,
-            CorrelationId = correlationId,
-            TimestampUtc = DateTime.UtcNow
-        };
-
-        var jsonOptions = new JsonSerializerOptions
-        {
-            PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-        };
-
-        await context.Response.WriteAsync(JsonSerializer.Serialize(errorResponse, jsonOptions));
+        await ApiErrorFactory.WriteErrorAsync(context, statusCode, errorCode, correlationId);
     }
 }

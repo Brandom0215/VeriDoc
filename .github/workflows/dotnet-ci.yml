@@ -8,7 +8,7 @@ on:
 
 jobs:
   build-and-test:
-    name: Compilar y Ejecutar 37 Pruebas (xUnit)
+    name: Compilar y Ejecutar Suite de Pruebas (xUnit)
     runs-on: ubuntu-latest
 
     steps:

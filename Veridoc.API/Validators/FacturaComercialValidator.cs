@@ -110,6 +110,12 @@ public partial class FacturaComercialValidator : IDocumentValidator
             Code = "DUPLICATE_INVOICE_COMPOSITE",
             Name = "Control de duplicidad compuesta de factura (HMAC-SHA256)",
             Description = "Detecta facturas repetidas mediante huella HMAC-SHA256 de rucNormalizado|numeroFactura|fechaEmision|total sin almacenar PII."
+        },
+        new RuleMetadataDto
+        {
+            Code = "QR_DATA_MISMATCH",
+            Name = "Cruce anti-alteración Factura vs QR SFEP",
+            Description = "Contrasta CUFE, RUC emisor, número de factura, fecha de emisión y total declarados contra el código QR oficial de la DGI."
         }
     };
 

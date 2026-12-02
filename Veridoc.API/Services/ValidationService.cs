@@ -3,8 +3,11 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
 using Veridoc.API.Data;
 using Veridoc.API.DTOs;
+using Veridoc.API.Extraction;
+using Veridoc.API.Feedback;
 using Veridoc.API.Forensics;
 using Veridoc.API.Models;
 using Veridoc.API.Validators;
@@ -30,6 +33,11 @@ public class ValidationService : IValidationService
     private readonly IFingerprintService _fingerprintService;
     private readonly IDocumentFingerprintStore? _fingerprintStore;
     private readonly IFileForensicsService _fileForensicsService;
+    private readonly IQrAndMrzExtractorService _qrAndMrzExtractorService;
+    private readonly ICrossCheckService _crossCheckService;
+    private readonly ILocalPdfTextExtractor _localPdfTextExtractor;
+    private readonly IOcrExtractionProvider _ocrExtractionProvider;
+    private readonly IDgiVerificationClient _dgiVerificationClient;
     private readonly bool _requirePersistence;
 
     /// <summary>
@@ -42,6 +50,11 @@ public class ValidationService : IValidationService
     /// <param name="fingerprintService">Servicio opcional para generación de huellas HMAC-SHA256 y SHA-256.</param>
     /// <param name="fingerprintStore">Almacén opcional de huellas documentales (por defecto usa EF Core cuando existe <paramref name="dbContext"/>).</param>
     /// <param name="fileForensicsService">Servicio opcional de análisis forense en RAM para archivos PDF e imágenes.</param>
+    /// <param name="qrAndMrzExtractorService">Servicio opcional de decodificación QR y MRZ TD1 en memoria.</param>
+    /// <param name="crossCheckService">Servicio opcional de cruce anti-alteración contra los datos declarados.</param>
+    /// <param name="localPdfTextExtractor">Extractor opcional de texto seleccionable para facturas PDF nativas (Fase 4).</param>
+    /// <param name="ocrExtractionProvider">Proveedor opcional de OCR Cloud para documentos escaneados (Fase 4).</param>
+    /// <param name="dgiVerificationClient">Cliente opcional para verificación futura de CUFE vía PAC autorizado (Fase 4).</param>
     public ValidationService(
         IEnumerable<IDocumentValidator> validators,
         ILogger<ValidationService> logger,
@@ -49,7 +62,12 @@ public class ValidationService : IValidationService
         IConfiguration? configuration = null,
         IFingerprintService? fingerprintService = null,
         IDocumentFingerprintStore? fingerprintStore = null,
-        IFileForensicsService? fileForensicsService = null)
+        IFileForensicsService? fileForensicsService = null,
+        IQrAndMrzExtractorService? qrAndMrzExtractorService = null,
+        ICrossCheckService? crossCheckService = null,
+        ILocalPdfTextExtractor? localPdfTextExtractor = null,
+        IOcrExtractionProvider? ocrExtractionProvider = null,
+        IDgiVerificationClient? dgiVerificationClient = null)
     {
         _validatorsByType = validators.ToDictionary(
             v => v.DocumentType,
@@ -64,6 +82,13 @@ public class ValidationService : IValidationService
             NullLogger<FileForensicsService>.Instance,
             _fingerprintStore,
             configuration);
+        _qrAndMrzExtractorService = qrAndMrzExtractorService ?? new QrAndMrzExtractorService(
+            NullLogger<QrAndMrzExtractorService>.Instance);
+        _crossCheckService = crossCheckService ?? new CrossCheckService();
+        _localPdfTextExtractor = localPdfTextExtractor ?? new LocalPdfTextExtractor(
+            NullLogger<LocalPdfTextExtractor>.Instance);
+        _ocrExtractionProvider = ocrExtractionProvider ?? new NullOcrExtractionProvider();
+        _dgiVerificationClient = dgiVerificationClient ?? new NullDgiVerificationClient();
 
         // Si RequirePersistence es true (valor por defecto cuando se inyecta un DbContext en pruebas de persistencia),
         // un fallo de conexión a PostgreSQL lanzará excepción para devolver HTTP 500 controlado.
@@ -112,7 +137,41 @@ public class ValidationService : IValidationService
         (List<ValidationErrorDto> errors, FingerprintCandidate? fingerprint) =
             await EvaluateDocumentRulesAndHmacAsync(validator, request.Document.Value, correlationId, cancellationToken);
 
+        var warnings = new List<ValidationWarningDto>();
+        int riskScore = 0;
+        ForensicsReportDto? jsonForensics = null;
+
+        // Soporte opcional de campo 'mrz' en solicitudes JSON puras de cédula
+        if (string.Equals(validator.DocumentType, "cedula_identidad", StringComparison.OrdinalIgnoreCase) &&
+            JsonElementHelper.TryGetPropertyIgnoreCase(request.Document.Value, "mrz", out _))
+        {
+            DocumentExtractionResult extraction = await _qrAndMrzExtractorService.ExtractAsync(
+                validator.DocumentType,
+                null,
+                null,
+                request.Document.Value,
+                cancellationToken);
+
+            if (extraction.MrzDecoded)
+            {
+                CrossCheckOutcome crossCheck = _crossCheckService.Evaluate(
+                    validator.DocumentType,
+                    request.Document.Value,
+                    extraction);
+
+                errors.AddRange(crossCheck.Errors);
+                warnings.AddRange(crossCheck.Warnings);
+                riskScore = Math.Clamp(riskScore + crossCheck.RiskScoreIncrement, 0, 100);
+                jsonForensics = new ForensicsReportDto
+                {
+                    MrzDecoded = true,
+                    CrossCheckMatched = crossCheck.CrossCheckMatched
+                };
+            }
+        }
+
         bool isValid = errors.Count == 0;
+        string riskLevel = ResolveRiskLevel(riskScore);
 
         _logger.LogInformation(
             "Validación JSON completada para tipo '{DocumentType}'. Resultado IsValid={IsValid}, Errores={ErrorCount}, CorrelationId={CorrelationId}",
@@ -126,9 +185,11 @@ public class ValidationService : IValidationService
             IsValid = isValid,
             DocumentType = validator.DocumentType,
             ValidatedAtUtc = DateTime.UtcNow,
-            RiskLevel = "Low",
-            RiskScore = 0,
-            Errors = errors
+            RiskLevel = riskLevel,
+            RiskScore = riskScore,
+            Forensics = jsonForensics,
+            Errors = errors,
+            Warnings = warnings
         };
 
         List<HuellaDocumental>? fingerprintsToPersist = isValid && fingerprint is not null
@@ -157,13 +218,7 @@ public class ValidationService : IValidationService
             return new ValidationWithFileOutcome
             {
                 StatusCode = StatusCodes.Status400BadRequest,
-                ErrorResponse = new ApiErrorResponseDto
-                {
-                    ErrorCode = "MISSING_FILE",
-                    Message = "Debe adjuntar al menos un archivo en formato PDF, JPEG o PNG.",
-                    CorrelationId = correlationId,
-                    TimestampUtc = DateTime.UtcNow
-                }
+                ErrorResponse = ApiErrorFactory.Create(FeedbackCodes.MissingFile, correlationId)
             };
         }
 
@@ -184,13 +239,7 @@ public class ValidationService : IValidationService
             return new ValidationWithFileOutcome
             {
                 StatusCode = jsonErrorStatus,
-                ErrorResponse = new ApiErrorResponseDto
-                {
-                    ErrorCode = jsonErrorCode!,
-                    Message = jsonErrorMessage!,
-                    CorrelationId = correlationId,
-                    TimestampUtc = DateTime.UtcNow
-                }
+                ErrorResponse = ApiErrorFactory.Create(jsonErrorCode!, correlationId, jsonErrorMessage)
             };
         }
 
@@ -206,18 +255,65 @@ public class ValidationService : IValidationService
             return new ValidationWithFileOutcome
             {
                 StatusCode = forensicsResult.RejectionStatusCode.Value,
-                ErrorResponse = new ApiErrorResponseDto
-                {
-                    ErrorCode = forensicsResult.RejectionErrorCode!,
-                    Message = forensicsResult.RejectionMessage!,
-                    CorrelationId = correlationId,
-                    TimestampUtc = DateTime.UtcNow
-                }
+                ErrorResponse = ApiErrorFactory.Create(
+                    forensicsResult.RejectionErrorCode!,
+                    correlationId,
+                    forensicsResult.RejectionMessage)
             };
         }
 
         var errors = new List<ValidationErrorDto>(forensicsResult.Errors);
+        var warnings = new List<ValidationWarningDto>(forensicsResult.Warnings);
+        int riskScore = forensicsResult.RiskScore;
         FingerprintCandidate? businessFingerprint = null;
+        Dictionary<string, object?>? extractedDocumentForResponse = null;
+
+        // Fase 4: Extracción automática en RAM cuando el cliente no envía datos manuales (PDF nativo u OCR)
+        if (!forensicsResult.HasSecurityBlock &&
+            forensicsResult.PrimaryBuffer is not null &&
+            IsEmptyDocumentObject(parsedDocument))
+        {
+            if (string.Equals(validator.DocumentType, "factura_comercial", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(forensicsResult.PrimaryBuffer.MimeType, "application/pdf", StringComparison.OrdinalIgnoreCase))
+            {
+                PdfTextExtractionResult pdfExtraction = _localPdfTextExtractor.ExtractInvoiceFields(forensicsResult.PrimaryBuffer);
+                if (pdfExtraction.Success && pdfExtraction.DocumentElement.HasValue)
+                {
+                    parsedDocument = pdfExtraction.DocumentElement.Value;
+                    hasMissingDocumentNode = false;
+                    extractedDocumentForResponse = pdfExtraction.Fields;
+                    forensicsResult.Report.AutoExtracted = true;
+                    forensicsResult.Report.ExtractionSource = "LocalPdfTextExtractor";
+                }
+                else if (!pdfExtraction.HasSelectableText && !_ocrExtractionProvider.IsConfigured)
+                {
+                    warnings.Add(new ValidationWarningDto
+                    {
+                        Field = "file.text",
+                        Code = FeedbackCodes.PdfNoSelectableText,
+                        Severity = "Info",
+                        Message = "El PDF parece escaneado y no se pudo leer texto automáticamente. Completa los campos manualmente."
+                    });
+                }
+            }
+
+            if (extractedDocumentForResponse is null && _ocrExtractionProvider.IsConfigured)
+            {
+                OcrExtractionResult ocrResult = await _ocrExtractionProvider.ExtractFieldsAsync(
+                    validator.DocumentType,
+                    forensicsResult.PrimaryBuffer,
+                    cancellationToken);
+
+                if (ocrResult.Success && ocrResult.DocumentElement.HasValue)
+                {
+                    parsedDocument = ocrResult.DocumentElement.Value;
+                    hasMissingDocumentNode = false;
+                    extractedDocumentForResponse = ocrResult.Fields;
+                    forensicsResult.Report.AutoExtracted = true;
+                    forensicsResult.Report.ExtractionSource = ocrResult.ProviderName;
+                }
+            }
+        }
 
         if (parsedDocument.HasValue)
         {
@@ -232,22 +328,72 @@ public class ValidationService : IValidationService
             errors.Add(new ValidationErrorDto
             {
                 Field = "document",
-                Code = "REQUIRED_FIELD",
-                Message = "El campo 'documentJson' es obligatorio y debe contener los datos estructurados del documento."
+                Code = FeedbackCodes.RequiredField,
+                Message = "Completa los datos del documento o adjunta un PDF con texto legible."
             });
         }
 
+        // Fase 3: Decodificación QR/MRZ y cruce anti-alteración solo si no hubo bloqueo de seguridad
+        if (!forensicsResult.HasSecurityBlock)
+        {
+            DocumentExtractionResult extraction = await _qrAndMrzExtractorService.ExtractAsync(
+                validator.DocumentType,
+                forensicsResult.PrimaryBuffer,
+                forensicsResult.BackBuffer,
+                parsedDocument,
+                cancellationToken);
+
+            warnings.AddRange(extraction.Warnings);
+
+            CrossCheckOutcome crossCheck = _crossCheckService.Evaluate(
+                validator.DocumentType,
+                parsedDocument,
+                extraction);
+
+            errors.AddRange(crossCheck.Errors);
+            warnings.AddRange(crossCheck.Warnings);
+            riskScore = Math.Clamp(riskScore + crossCheck.RiskScoreIncrement, 0, 100);
+
+            forensicsResult.Report.QrDecoded = extraction.QrDecoded;
+            forensicsResult.Report.MrzDecoded = extraction.MrzDecoded;
+            forensicsResult.Report.CrossCheckMatched = crossCheck.CrossCheckMatched;
+
+            // Puerto futuro PAC/DGI: solo consulta si hay integración configurada explícitamente
+            if (_dgiVerificationClient.IsConfigured &&
+                string.Equals(validator.DocumentType, "factura_comercial", StringComparison.OrdinalIgnoreCase) &&
+                parsedDocument.HasValue &&
+                JsonElementHelper.TryGetNonEmptyString(parsedDocument.Value, "cufe", out string? cufeToVerify, out _) &&
+                PanamaCufeValidator.IsValidCufe(cufeToVerify))
+            {
+                DgiVerificationResult dgiResult = await _dgiVerificationClient.VerifyCufeAsync(cufeToVerify!, cancellationToken);
+                if (dgiResult.Status == DgiVerificationStatus.NotFound)
+                {
+                    errors.Add(new ValidationErrorDto
+                    {
+                        Field = "cufe",
+                        Code = "DGI_CUFE_NOT_FOUND",
+                        Message = "El PAC autorizado reportó que el CUFE no se encuentra registrado o fue anulado."
+                    });
+                    riskScore = Math.Clamp(riskScore + 60, 0, 100);
+                }
+            }
+        }
+
+        string riskLevel = ResolveRiskLevel(riskScore);
         bool isValid = errors.Count == 0;
         DateTime nowUtc = DateTime.UtcNow;
 
         _logger.LogInformation(
-            "Validación con archivo completada para tipo '{DocumentType}'. IsValid={IsValid}, RiskLevel={RiskLevel}, RiskScore={RiskScore}, Errores={ErrorCount}, Advertencias={WarningCount}, CorrelationId={CorrelationId}",
+            "Validación con archivo completada para tipo '{DocumentType}'. IsValid={IsValid}, RiskLevel={RiskLevel}, RiskScore={RiskScore}, AutoExtracted={AutoExtracted}, QrDecoded={QrDecoded}, MrzDecoded={MrzDecoded}, Errores={ErrorCount}, Advertencias={WarningCount}, CorrelationId={CorrelationId}",
             validator.DocumentType,
             isValid,
-            forensicsResult.RiskLevel,
-            forensicsResult.RiskScore,
+            riskLevel,
+            riskScore,
+            forensicsResult.Report.AutoExtracted,
+            forensicsResult.Report.QrDecoded,
+            forensicsResult.Report.MrzDecoded,
             errors.Count,
-            forensicsResult.Warnings.Count,
+            warnings.Count,
             correlationId);
 
         var response = new ValidationResponseDto
@@ -255,11 +401,12 @@ public class ValidationService : IValidationService
             IsValid = isValid,
             DocumentType = validator.DocumentType,
             ValidatedAtUtc = nowUtc,
-            RiskLevel = forensicsResult.RiskLevel,
-            RiskScore = forensicsResult.RiskScore,
+            RiskLevel = riskLevel,
+            RiskScore = riskScore,
             Forensics = forensicsResult.Report,
+            ExtractedDocument = extractedDocumentForResponse,
             Errors = errors,
-            Warnings = forensicsResult.Warnings
+            Warnings = warnings
         };
 
         List<HuellaDocumental>? fingerprintsToPersist = null;
@@ -324,17 +471,25 @@ public class ValidationService : IValidationService
     {
         if (_dbContext is null)
         {
-            throw new InvalidOperationException("El contexto de base de datos PostgreSQL no está disponible.");
+            throw new DatabaseUnavailableException("El contexto de base de datos no está configurado.");
         }
 
         int safeLimit = Math.Clamp(limit, 1, 100);
 
-        List<Validacion> records = await _dbContext.Validaciones
-            .AsNoTracking()
-            .Include(v => v.DetallesError)
-            .OrderByDescending(v => v.FechaValidacionUtc)
-            .Take(safeLimit)
-            .ToListAsync(cancellationToken);
+        List<Validacion> records;
+        try
+        {
+            records = await _dbContext.Validaciones
+                .AsNoTracking()
+                .Include(v => v.DetallesError)
+                .OrderByDescending(v => v.FechaValidacionUtc)
+                .Take(safeLimit)
+                .ToListAsync(cancellationToken);
+        }
+        catch (NpgsqlException ex)
+        {
+            throw new DatabaseUnavailableException("No fue posible consultar el historial en la base de datos.", ex);
+        }
 
         return records.Select(r => new ValidationHistoryItemDto
         {
@@ -482,8 +637,8 @@ public class ValidationService : IValidationService
         if (Encoding.UTF8.GetByteCount(documentJson) > MaxDocumentJsonBytes)
         {
             errorStatusCode = StatusCodes.Status413PayloadTooLarge;
-            errorCode = "DOCUMENT_JSON_TOO_LARGE";
-            errorMessage = "El campo 'documentJson' supera el límite máximo de 64 KB.";
+            errorCode = FeedbackCodes.DocumentJsonTooLarge;
+            errorMessage = FeedbackMessages.Get(FeedbackCodes.DocumentJsonTooLarge).Message;
             return false;
         }
 
@@ -518,8 +673,8 @@ public class ValidationService : IValidationService
         catch (JsonException)
         {
             errorStatusCode = StatusCodes.Status400BadRequest;
-            errorCode = "INVALID_JSON_FORMAT";
-            errorMessage = "El campo 'documentJson' no tiene una estructura JSON válida.";
+            errorCode = FeedbackCodes.InvalidJsonFormat;
+            errorMessage = FeedbackMessages.Get(FeedbackCodes.InvalidJsonFormat).Message;
             return false;
         }
     }
@@ -719,6 +874,39 @@ public class ValidationService : IValidationService
             }
         }
     }
+
+    private static bool IsEmptyDocumentObject(JsonElement? element)
+    {
+        if (!element.HasValue || element.Value.ValueKind != JsonValueKind.Object)
+        {
+            return true;
+        }
+
+        foreach (JsonProperty prop in element.Value.EnumerateObject())
+        {
+            JsonElement val = prop.Value;
+            bool hasContent = val.ValueKind switch
+            {
+                JsonValueKind.Null or JsonValueKind.Undefined => false,
+                JsonValueKind.String => !string.IsNullOrWhiteSpace(val.GetString()),
+                _ => true
+            };
+
+            if (hasContent)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static string ResolveRiskLevel(int score) => score switch
+    {
+        >= 50 => "High",
+        >= 25 => "Medium",
+        _ => "Low"
+    };
 
     private sealed record FingerprintCandidate(
         string TipoHuella,

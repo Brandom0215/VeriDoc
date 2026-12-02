@@ -74,6 +74,18 @@ public partial class CedulaIdentidadValidator : IDocumentValidator
             Code = "DUPLICATE_DOCUMENT_DETECTED",
             Name = "Control de duplicidad de identidad (HMAC-SHA256)",
             Description = "Detecta si la cédula normalizada ya fue registrada previamente mediante huella criptográfica HMAC-SHA256 sin almacenar PII (Ley 81 de 2019)."
+        },
+        new RuleMetadataDto
+        {
+            Code = "INVALID_MRZ_CHECKSUM",
+            Name = "Validación matemática MRZ TD1 (ICAO 9303)",
+            Description = "Verifica los 4 dígitos de control (pesos 7-3-1 módulo 10) de la zona MRZ TD1 del reverso de la cédula."
+        },
+        new RuleMetadataDto
+        {
+            Code = "IDENTITY_CROSSCHECK_MISMATCH",
+            Name = "Cruce anti-alteración anverso vs reverso (QR/MRZ)",
+            Description = "Compara cédula, nombre y fechas declaradas contra los datos decodificados del QR o MRZ TD1 del reverso."
         }
     };
 
