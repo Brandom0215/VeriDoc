@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Veridoc.API.Data;
 using Veridoc.API.DTOs;
+using Veridoc.API.Extraction;
 using Veridoc.API.Forensics;
 using Veridoc.API.Models;
 using Veridoc.API.Validators;
@@ -30,6 +31,8 @@ public class ValidationService : IValidationService
     private readonly IFingerprintService _fingerprintService;
     private readonly IDocumentFingerprintStore? _fingerprintStore;
     private readonly IFileForensicsService _fileForensicsService;
+    private readonly IQrAndMrzExtractorService _qrAndMrzExtractorService;
+    private readonly ICrossCheckService _crossCheckService;
     private readonly bool _requirePersistence;
 
     /// <summary>
@@ -42,6 +45,8 @@ public class ValidationService : IValidationService
     /// <param name="fingerprintService">Servicio opcional para generación de huellas HMAC-SHA256 y SHA-256.</param>
     /// <param name="fingerprintStore">Almacén opcional de huellas documentales (por defecto usa EF Core cuando existe <paramref name="dbContext"/>).</param>
     /// <param name="fileForensicsService">Servicio opcional de análisis forense en RAM para archivos PDF e imágenes.</param>
+    /// <param name="qrAndMrzExtractorService">Servicio opcional de decodificación QR y MRZ TD1 en memoria.</param>
+    /// <param name="crossCheckService">Servicio opcional de cruce anti-alteración contra los datos declarados.</param>
     public ValidationService(
         IEnumerable<IDocumentValidator> validators,
         ILogger<ValidationService> logger,
@@ -49,7 +54,9 @@ public class ValidationService : IValidationService
         IConfiguration? configuration = null,
         IFingerprintService? fingerprintService = null,
         IDocumentFingerprintStore? fingerprintStore = null,
-        IFileForensicsService? fileForensicsService = null)
+        IFileForensicsService? fileForensicsService = null,
+        IQrAndMrzExtractorService? qrAndMrzExtractorService = null,
+        ICrossCheckService? crossCheckService = null)
     {
         _validatorsByType = validators.ToDictionary(
             v => v.DocumentType,
@@ -64,6 +71,9 @@ public class ValidationService : IValidationService
             NullLogger<FileForensicsService>.Instance,
             _fingerprintStore,
             configuration);
+        _qrAndMrzExtractorService = qrAndMrzExtractorService ?? new QrAndMrzExtractorService(
+            NullLogger<QrAndMrzExtractorService>.Instance);
+        _crossCheckService = crossCheckService ?? new CrossCheckService();
 
         // Si RequirePersistence es true (valor por defecto cuando se inyecta un DbContext en pruebas de persistencia),
         // un fallo de conexión a PostgreSQL lanzará excepción para devolver HTTP 500 controlado.
@@ -112,7 +122,41 @@ public class ValidationService : IValidationService
         (List<ValidationErrorDto> errors, FingerprintCandidate? fingerprint) =
             await EvaluateDocumentRulesAndHmacAsync(validator, request.Document.Value, correlationId, cancellationToken);
 
+        var warnings = new List<ValidationWarningDto>();
+        int riskScore = 0;
+        ForensicsReportDto? jsonForensics = null;
+
+        // Soporte opcional de campo 'mrz' en solicitudes JSON puras de cédula
+        if (string.Equals(validator.DocumentType, "cedula_identidad", StringComparison.OrdinalIgnoreCase) &&
+            JsonElementHelper.TryGetPropertyIgnoreCase(request.Document.Value, "mrz", out _))
+        {
+            DocumentExtractionResult extraction = await _qrAndMrzExtractorService.ExtractAsync(
+                validator.DocumentType,
+                null,
+                null,
+                request.Document.Value,
+                cancellationToken);
+
+            if (extraction.MrzDecoded)
+            {
+                CrossCheckOutcome crossCheck = _crossCheckService.Evaluate(
+                    validator.DocumentType,
+                    request.Document.Value,
+                    extraction);
+
+                errors.AddRange(crossCheck.Errors);
+                warnings.AddRange(crossCheck.Warnings);
+                riskScore = Math.Clamp(riskScore + crossCheck.RiskScoreIncrement, 0, 100);
+                jsonForensics = new ForensicsReportDto
+                {
+                    MrzDecoded = true,
+                    CrossCheckMatched = crossCheck.CrossCheckMatched
+                };
+            }
+        }
+
         bool isValid = errors.Count == 0;
+        string riskLevel = ResolveRiskLevel(riskScore);
 
         _logger.LogInformation(
             "Validación JSON completada para tipo '{DocumentType}'. Resultado IsValid={IsValid}, Errores={ErrorCount}, CorrelationId={CorrelationId}",
@@ -126,9 +170,11 @@ public class ValidationService : IValidationService
             IsValid = isValid,
             DocumentType = validator.DocumentType,
             ValidatedAtUtc = DateTime.UtcNow,
-            RiskLevel = "Low",
-            RiskScore = 0,
-            Errors = errors
+            RiskLevel = riskLevel,
+            RiskScore = riskScore,
+            Forensics = jsonForensics,
+            Errors = errors,
+            Warnings = warnings
         };
 
         List<HuellaDocumental>? fingerprintsToPersist = isValid && fingerprint is not null
@@ -217,6 +263,8 @@ public class ValidationService : IValidationService
         }
 
         var errors = new List<ValidationErrorDto>(forensicsResult.Errors);
+        var warnings = new List<ValidationWarningDto>(forensicsResult.Warnings);
+        int riskScore = forensicsResult.RiskScore;
         FingerprintCandidate? businessFingerprint = null;
 
         if (parsedDocument.HasValue)
@@ -237,17 +285,46 @@ public class ValidationService : IValidationService
             });
         }
 
+        // Fase 3: Decodificación QR/MRZ y cruce anti-alteración solo si no hubo bloqueo de seguridad
+        if (!forensicsResult.HasSecurityBlock)
+        {
+            DocumentExtractionResult extraction = await _qrAndMrzExtractorService.ExtractAsync(
+                validator.DocumentType,
+                forensicsResult.PrimaryBuffer,
+                forensicsResult.BackBuffer,
+                parsedDocument,
+                cancellationToken);
+
+            warnings.AddRange(extraction.Warnings);
+
+            CrossCheckOutcome crossCheck = _crossCheckService.Evaluate(
+                validator.DocumentType,
+                parsedDocument,
+                extraction);
+
+            errors.AddRange(crossCheck.Errors);
+            warnings.AddRange(crossCheck.Warnings);
+            riskScore = Math.Clamp(riskScore + crossCheck.RiskScoreIncrement, 0, 100);
+
+            forensicsResult.Report.QrDecoded = extraction.QrDecoded;
+            forensicsResult.Report.MrzDecoded = extraction.MrzDecoded;
+            forensicsResult.Report.CrossCheckMatched = crossCheck.CrossCheckMatched;
+        }
+
+        string riskLevel = ResolveRiskLevel(riskScore);
         bool isValid = errors.Count == 0;
         DateTime nowUtc = DateTime.UtcNow;
 
         _logger.LogInformation(
-            "Validación con archivo completada para tipo '{DocumentType}'. IsValid={IsValid}, RiskLevel={RiskLevel}, RiskScore={RiskScore}, Errores={ErrorCount}, Advertencias={WarningCount}, CorrelationId={CorrelationId}",
+            "Validación con archivo completada para tipo '{DocumentType}'. IsValid={IsValid}, RiskLevel={RiskLevel}, RiskScore={RiskScore}, QrDecoded={QrDecoded}, MrzDecoded={MrzDecoded}, Errores={ErrorCount}, Advertencias={WarningCount}, CorrelationId={CorrelationId}",
             validator.DocumentType,
             isValid,
-            forensicsResult.RiskLevel,
-            forensicsResult.RiskScore,
+            riskLevel,
+            riskScore,
+            forensicsResult.Report.QrDecoded,
+            forensicsResult.Report.MrzDecoded,
             errors.Count,
-            forensicsResult.Warnings.Count,
+            warnings.Count,
             correlationId);
 
         var response = new ValidationResponseDto
@@ -255,11 +332,11 @@ public class ValidationService : IValidationService
             IsValid = isValid,
             DocumentType = validator.DocumentType,
             ValidatedAtUtc = nowUtc,
-            RiskLevel = forensicsResult.RiskLevel,
-            RiskScore = forensicsResult.RiskScore,
+            RiskLevel = riskLevel,
+            RiskScore = riskScore,
             Forensics = forensicsResult.Report,
             Errors = errors,
-            Warnings = forensicsResult.Warnings
+            Warnings = warnings
         };
 
         List<HuellaDocumental>? fingerprintsToPersist = null;
@@ -719,6 +796,13 @@ public class ValidationService : IValidationService
             }
         }
     }
+
+    private static string ResolveRiskLevel(int score) => score switch
+    {
+        >= 50 => "High",
+        >= 25 => "Medium",
+        _ => "Low"
+    };
 
     private sealed record FingerprintCandidate(
         string TipoHuella,

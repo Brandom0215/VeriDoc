@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.OpenApi;
 using Veridoc.API.Data;
 using Veridoc.API.DTOs;
+using Veridoc.API.Extraction;
 using Veridoc.API.Forensics;
 using Veridoc.API.Middlewares;
 using Veridoc.API.Services;
@@ -111,6 +112,8 @@ if (builder.Configuration.GetValue("MalwareScanning:Enabled", true))
     }
 }
 builder.Services.AddScoped<IFileForensicsService, FileForensicsService>();
+builder.Services.AddSingleton<IQrAndMrzExtractorService, QrAndMrzExtractorService>();
+builder.Services.AddSingleton<ICrossCheckService, CrossCheckService>();
 builder.Services.AddSingleton<IDocumentValidator, CedulaIdentidadValidator>();
 builder.Services.AddSingleton<IDocumentValidator, FacturaComercialValidator>();
 builder.Services.AddScoped<IValidationService, ValidationService>();

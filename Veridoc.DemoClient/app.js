@@ -602,10 +602,15 @@ function renderForensicsBlock(riskLevel, riskScore, forensics) {
     bar.className = `risk-bar-fill ${level === "medium" ? "fill-medium" : level === "high" ? "fill-high" : ""}`;
 
     softwareEl.textContent = forensics?.detectedSoftware || "Sin software de edición";
+    const decodedSources = [];
+    if (forensics?.qrDecoded) decodedSources.push("QR");
+    if (forensics?.mrzDecoded) decodedSources.push("MRZ");
+    const sourcePrefix = decodedSources.length > 0 ? `${decodedSources.join(" + ")} · ` : "";
+
     if (forensics && typeof forensics.crossCheckMatched === "boolean") {
-        crossEl.textContent = forensics.crossCheckMatched ? "Coincide" : "Discrepancia detectada";
-    } else if (forensics && (forensics.qrDecoded || forensics.mrzDecoded)) {
-        crossEl.textContent = "Decodificado";
+        crossEl.textContent = `${sourcePrefix}${forensics.crossCheckMatched ? "Coincide" : "Discrepancia detectada"}`;
+    } else if (decodedSources.length > 0) {
+        crossEl.textContent = `${decodedSources.join(" + ")} decodificado`;
     } else {
         crossEl.textContent = "No aplica";
     }

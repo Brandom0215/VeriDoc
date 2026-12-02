@@ -111,6 +111,8 @@ public class FileForensicsService : IFileForensicsService
         string? detectedSoftware = primaryOutcome.DetectedSoftware;
         string? malwareStatus = primaryOutcome.MalwareScanStatus;
         string? malwareProvider = primaryOutcome.MalwareScanProvider;
+        bool hasSecurityBlock = primaryOutcome.HasSecurityBlock;
+        ValidatedFileBuffer? backBuffer = null;
 
         if (backFile is not null)
         {
@@ -138,6 +140,8 @@ public class FileForensicsService : IFileForensicsService
             warnings.AddRange(backOutcome.Warnings);
             pendingFingerprints.AddRange(backOutcome.PendingFingerprints);
             riskScore += backOutcome.RiskScore;
+            hasSecurityBlock |= backOutcome.HasSecurityBlock;
+            backBuffer = backOutcome.SafeBuffer;
 
             if (string.IsNullOrWhiteSpace(detectedSoftware) && !string.IsNullOrWhiteSpace(backOutcome.DetectedSoftware))
             {
@@ -174,7 +178,11 @@ public class FileForensicsService : IFileForensicsService
             Warnings = warnings,
             RiskScore = clampedRiskScore,
             RiskLevel = riskLevel,
-            PendingFingerprints = pendingFingerprints
+            PendingFingerprints = pendingFingerprints,
+            // Si algún archivo disparó bloqueo de seguridad, no exponemos buffers para extracción posterior
+            HasSecurityBlock = hasSecurityBlock,
+            PrimaryBuffer = hasSecurityBlock ? null : primaryOutcome.SafeBuffer,
+            BackBuffer = hasSecurityBlock ? null : backBuffer
         };
     }
 
@@ -281,7 +289,8 @@ public class FileForensicsService : IFileForensicsService
                     MalwareScanProvider = malwareProvider,
                     Errors = errors,
                     Warnings = warnings,
-                    RiskScore = 100
+                    RiskScore = 100,
+                    HasSecurityBlock = true
                 };
             }
         }
@@ -307,6 +316,7 @@ public class FileForensicsService : IFileForensicsService
         string? detectedSoftware = null;
         string? pHashHex = null;
         long? pHashBits = null;
+        bool hasSecurityBlock = false;
 
         if (mimeType == "application/pdf")
         {
@@ -331,6 +341,7 @@ public class FileForensicsService : IFileForensicsService
                     Message = $"El PDF contiene contenido activo o acciones riesgosas no permitidas ({string.Join(", ", activeContentIndicators)})."
                 });
                 riskScore = 100;
+                hasSecurityBlock = true;
             }
         }
         else
@@ -403,7 +414,9 @@ public class FileForensicsService : IFileForensicsService
             Errors = errors,
             Warnings = warnings,
             PendingFingerprints = pendingFingerprints,
-            RiskScore = riskScore
+            RiskScore = riskScore,
+            HasSecurityBlock = hasSecurityBlock,
+            SafeBuffer = hasSecurityBlock ? null : new ValidatedFileBuffer(fileBytes, mimeType, fieldName)
         };
     }
 
@@ -677,6 +690,8 @@ public class FileForensicsService : IFileForensicsService
         public List<ValidationWarningDto> Warnings { get; init; } = new();
         public List<PendingFileFingerprint> PendingFingerprints { get; init; } = new();
         public int RiskScore { get; init; }
+        public bool HasSecurityBlock { get; init; }
+        public ValidatedFileBuffer? SafeBuffer { get; init; }
 
         public static SingleFileOutcome Reject(int statusCode, string errorCode, string message) =>
             new()
