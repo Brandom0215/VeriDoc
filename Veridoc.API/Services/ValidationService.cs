@@ -1,7 +1,11 @@
+using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Veridoc.API.Data;
 using Veridoc.API.DTOs;
+using Veridoc.API.Forensics;
 using Veridoc.API.Models;
 using Veridoc.API.Validators;
 
@@ -10,19 +14,22 @@ namespace Veridoc.API.Services;
 /// <summary>
 /// Implementación del servicio orquestador de validaciones documentales.
 /// Selecciona dinámicamente el validador correspondiente al tipo de documento, ejecuta todas sus reglas,
-/// verifica duplicidad mediante huellas <c>HMAC-SHA256</c> y persiste el historial de auditoría en PostgreSQL
+/// ejecuta el análisis forense en RAM cuando se adjuntan archivos (Fase 2), verifica duplicidad mediante
+/// huellas <c>HMAC-SHA256</c>/<c>SHA-256</c>/<c>pHash</c> y persiste el historial de auditoría en PostgreSQL
 /// respetando la minimización de datos (Ley 81 de 2019).
 /// </summary>
 public class ValidationService : IValidationService
 {
     private const string IdentityHmacType = "IDENTITY_HMAC";
     private const string InvoiceCompositeHmacType = "INVOICE_COMPOSITE_HMAC";
+    private const int MaxDocumentJsonBytes = 65_536;
 
     private readonly Dictionary<string, IDocumentValidator> _validatorsByType;
     private readonly ILogger<ValidationService> _logger;
     private readonly VeridocDbContext? _dbContext;
     private readonly IFingerprintService _fingerprintService;
     private readonly IDocumentFingerprintStore? _fingerprintStore;
+    private readonly IFileForensicsService _fileForensicsService;
     private readonly bool _requirePersistence;
 
     /// <summary>
@@ -32,15 +39,17 @@ public class ValidationService : IValidationService
     /// <param name="logger">Servicio de registro de eventos de validación (sin almacenar datos sensibles).</param>
     /// <param name="dbContext">Contexto opcional de Entity Framework Core para persistencia en PostgreSQL.</param>
     /// <param name="configuration">Configuración de la aplicación para determinar políticas de persistencia y clave HMAC.</param>
-    /// <param name="fingerprintService">Servicio opcional para generación de huellas HMAC-SHA256.</param>
+    /// <param name="fingerprintService">Servicio opcional para generación de huellas HMAC-SHA256 y SHA-256.</param>
     /// <param name="fingerprintStore">Almacén opcional de huellas documentales (por defecto usa EF Core cuando existe <paramref name="dbContext"/>).</param>
+    /// <param name="fileForensicsService">Servicio opcional de análisis forense en RAM para archivos PDF e imágenes.</param>
     public ValidationService(
         IEnumerable<IDocumentValidator> validators,
         ILogger<ValidationService> logger,
         VeridocDbContext? dbContext = null,
         IConfiguration? configuration = null,
         IFingerprintService? fingerprintService = null,
-        IDocumentFingerprintStore? fingerprintStore = null)
+        IDocumentFingerprintStore? fingerprintStore = null,
+        IFileForensicsService? fileForensicsService = null)
     {
         _validatorsByType = validators.ToDictionary(
             v => v.DocumentType,
@@ -50,6 +59,11 @@ public class ValidationService : IValidationService
         _dbContext = dbContext;
         _fingerprintService = fingerprintService ?? new FingerprintService(configuration);
         _fingerprintStore = fingerprintStore ?? (dbContext is not null ? new EfDocumentFingerprintStore(dbContext) : null);
+        _fileForensicsService = fileForensicsService ?? new FileForensicsService(
+            _fingerprintService,
+            NullLogger<FileForensicsService>.Instance,
+            _fingerprintStore,
+            configuration);
 
         // Si RequirePersistence es true (valor por defecto cuando se inyecta un DbContext en pruebas de persistencia),
         // un fallo de conexión a PostgreSQL lanzará excepción para devolver HTTP 500 controlado.
@@ -62,77 +76,14 @@ public class ValidationService : IValidationService
         string correlationId,
         CancellationToken cancellationToken = default)
     {
-        // 1. Verificar que se haya indicado el tipo de documento
-        if (string.IsNullOrWhiteSpace(request.DocumentType))
+        (IDocumentValidator? validator, ValidationResponseDto? earlyErrorResponse) =
+            await ResolveValidatorOrBuildErrorAsync(request.DocumentType, correlationId, cancellationToken);
+
+        if (earlyErrorResponse is not null || validator is null)
         {
-            return new ValidationResponseDto
-            {
-                IsValid = false,
-                DocumentType = string.Empty,
-                ValidatedAtUtc = DateTime.UtcNow,
-                Errors = new List<ValidationErrorDto>
-                {
-                    new()
-                    {
-                        Field = "documentType",
-                        Code = "REQUIRED_FIELD",
-                        Message = "El campo 'documentType' es obligatorio para identificar las reglas a ejecutar."
-                    }
-                }
-            };
+            return earlyErrorResponse!;
         }
 
-        string normalizedType = request.DocumentType.Trim().ToLowerInvariant();
-
-        // Protección contra desbordamiento de columna varchar(64) e inyección de cadenas extensas
-        if (normalizedType.Length > 64)
-        {
-            string truncatedType = normalizedType[..64];
-            var invalidLengthResponse = new ValidationResponseDto
-            {
-                IsValid = false,
-                DocumentType = truncatedType,
-                ValidatedAtUtc = DateTime.UtcNow,
-                Errors = new List<ValidationErrorDto>
-                {
-                    new()
-                    {
-                        Field = "documentType",
-                        Code = "INVALID_FORMAT",
-                        Message = "El campo 'documentType' excede la longitud máxima permitida de 64 caracteres."
-                    }
-                }
-            };
-
-            await TryPersistValidationResultAsync(invalidLengthResponse, correlationId, null, cancellationToken);
-            return invalidLengthResponse;
-        }
-
-        // 2. Comprobar que el tipo de documento esté soportado
-        if (!_validatorsByType.TryGetValue(normalizedType, out IDocumentValidator? validator))
-        {
-            string supportedList = string.Join(", ", _validatorsByType.Keys);
-            var unsupportedResponse = new ValidationResponseDto
-            {
-                IsValid = false,
-                DocumentType = normalizedType,
-                ValidatedAtUtc = DateTime.UtcNow,
-                Errors = new List<ValidationErrorDto>
-                {
-                    new()
-                    {
-                        Field = "documentType",
-                        Code = "UNSUPPORTED_DOCUMENT_TYPE",
-                        Message = $"El tipo de documento '{request.DocumentType}' no está soportado. Tipos válidos: {supportedList}."
-                    }
-                }
-            };
-
-            await TryPersistValidationResultAsync(unsupportedResponse, correlationId, null, cancellationToken);
-            return unsupportedResponse;
-        }
-
-        // 3. Verificar que el nodo 'document' exista y sea un objeto JSON
         if (request.Document is null ||
             request.Document.Value.ValueKind == JsonValueKind.Undefined ||
             request.Document.Value.ValueKind == JsonValueKind.Null ||
@@ -143,45 +94,28 @@ public class ValidationService : IValidationService
                 IsValid = false,
                 DocumentType = validator.DocumentType,
                 ValidatedAtUtc = DateTime.UtcNow,
-                Errors = new List<ValidationErrorDto>
-                {
-                    new()
+                Errors =
+                [
+                    new ValidationErrorDto
                     {
                         Field = "document",
                         Code = "REQUIRED_FIELD",
                         Message = "El campo 'document' es obligatorio y debe ser un objeto JSON con los datos del documento."
                     }
-                }
+                ]
             };
 
-            await TryPersistValidationResultAsync(missingDocumentResponse, correlationId, null, cancellationToken);
+            await TryPersistValidationResultAsync(missingDocumentResponse, correlationId, null, null, cancellationToken);
             return missingDocumentResponse;
         }
 
-        // 4. Ejecutar todas las reglas del validador correspondiente
-        List<ValidationErrorDto> errors = validator.Validate(request.Document.Value);
-
-        // 5. Verificar duplicidad mediante huella criptográfica HMAC-SHA256 sin PII (ADR-009 / Ley 81)
-        FingerprintCandidate? fingerprint = BuildFingerprintCandidate(validator.DocumentType, request.Document.Value, errors);
-        if (fingerprint is not null && _fingerprintStore is not null)
-        {
-            bool isDuplicate = await TryCheckDuplicateFingerprintAsync(fingerprint, correlationId, cancellationToken);
-            if (isDuplicate)
-            {
-                errors.Add(new ValidationErrorDto
-                {
-                    Field = fingerprint.Field,
-                    Code = fingerprint.DuplicateErrorCode,
-                    Message = fingerprint.DuplicateMessage
-                });
-            }
-        }
+        (List<ValidationErrorDto> errors, FingerprintCandidate? fingerprint) =
+            await EvaluateDocumentRulesAndHmacAsync(validator, request.Document.Value, correlationId, cancellationToken);
 
         bool isValid = errors.Count == 0;
 
-        // Registro de observabilidad sin datos personales (Ley 81 de 2019)
         _logger.LogInformation(
-            "Validación completada para tipo '{DocumentType}'. Resultado IsValid={IsValid}, Errores={ErrorCount}, CorrelationId={CorrelationId}",
+            "Validación JSON completada para tipo '{DocumentType}'. Resultado IsValid={IsValid}, Errores={ErrorCount}, CorrelationId={CorrelationId}",
             validator.DocumentType,
             isValid,
             errors.Count,
@@ -192,14 +126,181 @@ public class ValidationService : IValidationService
             IsValid = isValid,
             DocumentType = validator.DocumentType,
             ValidatedAtUtc = DateTime.UtcNow,
+            RiskLevel = "Low",
+            RiskScore = 0,
             Errors = errors
         };
 
-        // 6. Persistir el resultado de auditoría y la huella HMAC (solo si el documento es válido) sin datos personales
-        FingerprintCandidate? fingerprintToPersist = isValid ? fingerprint : null;
-        await TryPersistValidationResultAsync(response, correlationId, fingerprintToPersist, cancellationToken);
+        List<HuellaDocumental>? fingerprintsToPersist = isValid && fingerprint is not null
+            ? [CreateBusinessFingerprintEntity(validator.DocumentType, fingerprint, response.ValidatedAtUtc)]
+            : null;
+
+        await TryPersistValidationResultAsync(response, correlationId, fingerprintsToPersist, null, cancellationToken);
 
         return response;
+    }
+
+    /// <inheritdoc />
+    public async Task<ValidationWithFileOutcome> ValidateDocumentWithFileAsync(
+        string? documentType,
+        string? documentJson,
+        IFormFile? file,
+        IFormFile? backFile,
+        string correlationId,
+        CancellationToken cancellationToken = default)
+    {
+        IFormFile? primaryFile = file ?? backFile;
+        IFormFile? secondaryFile = file is not null ? backFile : null;
+
+        if (primaryFile is null)
+        {
+            return new ValidationWithFileOutcome
+            {
+                StatusCode = StatusCodes.Status400BadRequest,
+                ErrorResponse = new ApiErrorResponseDto
+                {
+                    ErrorCode = "MISSING_FILE",
+                    Message = "Debe adjuntar al menos un archivo en formato PDF, JPEG o PNG.",
+                    CorrelationId = correlationId,
+                    TimestampUtc = DateTime.UtcNow
+                }
+            };
+        }
+
+        (IDocumentValidator? validator, ValidationResponseDto? earlyErrorResponse) =
+            await ResolveValidatorOrBuildErrorAsync(documentType, correlationId, cancellationToken);
+
+        if (earlyErrorResponse is not null || validator is null)
+        {
+            return new ValidationWithFileOutcome
+            {
+                StatusCode = StatusCodes.Status200OK,
+                Response = earlyErrorResponse
+            };
+        }
+
+        if (!TryParseDocumentJson(documentJson, out JsonElement? parsedDocument, out bool hasMissingDocumentNode, out int jsonErrorStatus, out string? jsonErrorCode, out string? jsonErrorMessage))
+        {
+            return new ValidationWithFileOutcome
+            {
+                StatusCode = jsonErrorStatus,
+                ErrorResponse = new ApiErrorResponseDto
+                {
+                    ErrorCode = jsonErrorCode!,
+                    Message = jsonErrorMessage!,
+                    CorrelationId = correlationId,
+                    TimestampUtc = DateTime.UtcNow
+                }
+            };
+        }
+
+        // Análisis forense 100 % en memoria RAM (Magic Bytes, SHA-256, EXIF/XMP/PDF, pHash)
+        FileForensicsAnalysisResult forensicsResult = await _fileForensicsService.AnalyzeFilesAsync(
+            validator.DocumentType,
+            primaryFile,
+            secondaryFile,
+            cancellationToken);
+
+        if (forensicsResult.RejectionStatusCode.HasValue)
+        {
+            return new ValidationWithFileOutcome
+            {
+                StatusCode = forensicsResult.RejectionStatusCode.Value,
+                ErrorResponse = new ApiErrorResponseDto
+                {
+                    ErrorCode = forensicsResult.RejectionErrorCode!,
+                    Message = forensicsResult.RejectionMessage!,
+                    CorrelationId = correlationId,
+                    TimestampUtc = DateTime.UtcNow
+                }
+            };
+        }
+
+        var errors = new List<ValidationErrorDto>(forensicsResult.Errors);
+        FingerprintCandidate? businessFingerprint = null;
+
+        if (parsedDocument.HasValue)
+        {
+            (List<ValidationErrorDto> ruleErrors, FingerprintCandidate? candidate) =
+                await EvaluateDocumentRulesAndHmacAsync(validator, parsedDocument.Value, correlationId, cancellationToken);
+
+            errors.AddRange(ruleErrors);
+            businessFingerprint = candidate;
+        }
+        else if (hasMissingDocumentNode)
+        {
+            errors.Add(new ValidationErrorDto
+            {
+                Field = "document",
+                Code = "REQUIRED_FIELD",
+                Message = "El campo 'documentJson' es obligatorio y debe contener los datos estructurados del documento."
+            });
+        }
+
+        bool isValid = errors.Count == 0;
+        DateTime nowUtc = DateTime.UtcNow;
+
+        _logger.LogInformation(
+            "Validación con archivo completada para tipo '{DocumentType}'. IsValid={IsValid}, RiskLevel={RiskLevel}, RiskScore={RiskScore}, Errores={ErrorCount}, Advertencias={WarningCount}, CorrelationId={CorrelationId}",
+            validator.DocumentType,
+            isValid,
+            forensicsResult.RiskLevel,
+            forensicsResult.RiskScore,
+            errors.Count,
+            forensicsResult.Warnings.Count,
+            correlationId);
+
+        var response = new ValidationResponseDto
+        {
+            IsValid = isValid,
+            DocumentType = validator.DocumentType,
+            ValidatedAtUtc = nowUtc,
+            RiskLevel = forensicsResult.RiskLevel,
+            RiskScore = forensicsResult.RiskScore,
+            Forensics = forensicsResult.Report,
+            Errors = errors,
+            Warnings = forensicsResult.Warnings
+        };
+
+        List<HuellaDocumental>? fingerprintsToPersist = null;
+        if (isValid)
+        {
+            fingerprintsToPersist = new List<HuellaDocumental>();
+            if (businessFingerprint is not null)
+            {
+                fingerprintsToPersist.Add(CreateBusinessFingerprintEntity(validator.DocumentType, businessFingerprint, nowUtc));
+            }
+
+            foreach (PendingFileFingerprint fileFp in forensicsResult.PendingFingerprints)
+            {
+                fingerprintsToPersist.Add(new HuellaDocumental
+                {
+                    CodigoTipoDocumento = validator.DocumentType,
+                    TipoHuella = fileFp.TipoHuella,
+                    ValorHash = fileFp.ValorHash,
+                    ValorPHashBits = fileFp.ValorPHashBits,
+                    FechaRegistroUtc = nowUtc
+                });
+            }
+        }
+
+        var forensicReportEntity = new ReporteForense
+        {
+            TipoMimeReal = forensicsResult.Report.DetectedMimeType ?? "application/octet-stream",
+            TamanoBytes = forensicsResult.Report.FileSizeBytes ?? 0,
+            SoftwareDetectado = forensicsResult.Report.DetectedSoftware,
+            QrDecodificado = forensicsResult.Report.QrDecoded,
+            MrzDecodificado = forensicsResult.Report.MrzDecoded,
+            CruceCoincidente = forensicsResult.Report.CrossCheckMatched
+        };
+
+        await TryPersistValidationResultAsync(response, correlationId, fingerprintsToPersist, forensicReportEntity, cancellationToken);
+
+        return new ValidationWithFileOutcome
+        {
+            StatusCode = StatusCodes.Status200OK,
+            Response = response
+        };
     }
 
     /// <inheritdoc />
@@ -241,21 +342,188 @@ public class ValidationService : IValidationService
             DocumentType = r.CodigoTipoDocumento,
             IsValid = r.EsValido,
             ErrorCount = r.TotalErrores,
+            WarningCount = r.TotalAdvertencias,
+            RiskLevel = r.NivelRiesgo,
+            RiskScore = r.PuntajeRiesgo,
             CorrelationId = r.CorrelationId,
             ValidatedAtUtc = r.FechaValidacionUtc,
-            Errors = r.DetallesError.Select(d => new ValidationErrorDto
-            {
-                Field = d.Campo,
-                Code = d.CodigoRegla,
-                Message = d.Mensaje
-            }).ToList()
+            Errors = r.DetallesError
+                .Where(d => !string.Equals(d.Severidad, "Warning", StringComparison.OrdinalIgnoreCase))
+                .Select(d => new ValidationErrorDto
+                {
+                    Field = d.Campo,
+                    Code = d.CodigoRegla,
+                    Message = d.Mensaje
+                }).ToList()
         }).ToList();
     }
 
-    /// <summary>
-    /// Construye la huella criptográfica <c>HMAC-SHA256</c> candidata según el tipo documental
-    /// únicamente cuando los campos clave superaron la validación sintáctica.
-    /// </summary>
+    private async Task<(IDocumentValidator? Validator, ValidationResponseDto? ErrorResponse)> ResolveValidatorOrBuildErrorAsync(
+        string? documentType,
+        string correlationId,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(documentType))
+        {
+            return (null, new ValidationResponseDto
+            {
+                IsValid = false,
+                DocumentType = string.Empty,
+                ValidatedAtUtc = DateTime.UtcNow,
+                Errors =
+                [
+                    new ValidationErrorDto
+                    {
+                        Field = "documentType",
+                        Code = "REQUIRED_FIELD",
+                        Message = "El campo 'documentType' es obligatorio para identificar las reglas a ejecutar."
+                    }
+                ]
+            });
+        }
+
+        string normalizedType = documentType.Trim().ToLowerInvariant();
+
+        if (normalizedType.Length > 64)
+        {
+            string truncatedType = normalizedType[..64];
+            var invalidLengthResponse = new ValidationResponseDto
+            {
+                IsValid = false,
+                DocumentType = truncatedType,
+                ValidatedAtUtc = DateTime.UtcNow,
+                Errors =
+                [
+                    new ValidationErrorDto
+                    {
+                        Field = "documentType",
+                        Code = "INVALID_FORMAT",
+                        Message = "El campo 'documentType' excede la longitud máxima permitida de 64 caracteres."
+                    }
+                ]
+            };
+
+            await TryPersistValidationResultAsync(invalidLengthResponse, correlationId, null, null, cancellationToken);
+            return (null, invalidLengthResponse);
+        }
+
+        if (!_validatorsByType.TryGetValue(normalizedType, out IDocumentValidator? validator))
+        {
+            string supportedList = string.Join(", ", _validatorsByType.Keys);
+            var unsupportedResponse = new ValidationResponseDto
+            {
+                IsValid = false,
+                DocumentType = normalizedType,
+                ValidatedAtUtc = DateTime.UtcNow,
+                Errors =
+                [
+                    new ValidationErrorDto
+                    {
+                        Field = "documentType",
+                        Code = "UNSUPPORTED_DOCUMENT_TYPE",
+                        Message = $"El tipo de documento '{documentType}' no está soportado. Tipos válidos: {supportedList}."
+                    }
+                ]
+            };
+
+            await TryPersistValidationResultAsync(unsupportedResponse, correlationId, null, null, cancellationToken);
+            return (null, unsupportedResponse);
+        }
+
+        return (validator, null);
+    }
+
+    private async Task<(List<ValidationErrorDto> Errors, FingerprintCandidate? Fingerprint)> EvaluateDocumentRulesAndHmacAsync(
+        IDocumentValidator validator,
+        JsonElement documentElement,
+        string correlationId,
+        CancellationToken cancellationToken)
+    {
+        List<ValidationErrorDto> errors = validator.Validate(documentElement);
+
+        FingerprintCandidate? fingerprint = BuildFingerprintCandidate(validator.DocumentType, documentElement, errors);
+        if (fingerprint is not null && _fingerprintStore is not null)
+        {
+            bool isDuplicate = await TryCheckDuplicateFingerprintAsync(fingerprint, correlationId, cancellationToken);
+            if (isDuplicate)
+            {
+                errors.Add(new ValidationErrorDto
+                {
+                    Field = fingerprint.Field,
+                    Code = fingerprint.DuplicateErrorCode,
+                    Message = fingerprint.DuplicateMessage
+                });
+            }
+        }
+
+        return (errors, fingerprint);
+    }
+
+    private static bool TryParseDocumentJson(
+        string? documentJson,
+        out JsonElement? parsedDocument,
+        out bool hasMissingDocumentNode,
+        out int errorStatusCode,
+        out string? errorCode,
+        out string? errorMessage)
+    {
+        parsedDocument = null;
+        hasMissingDocumentNode = false;
+        errorStatusCode = StatusCodes.Status200OK;
+        errorCode = null;
+        errorMessage = null;
+
+        if (string.IsNullOrWhiteSpace(documentJson))
+        {
+            hasMissingDocumentNode = true;
+            return true;
+        }
+
+        if (Encoding.UTF8.GetByteCount(documentJson) > MaxDocumentJsonBytes)
+        {
+            errorStatusCode = StatusCodes.Status413PayloadTooLarge;
+            errorCode = "DOCUMENT_JSON_TOO_LARGE";
+            errorMessage = "El campo 'documentJson' supera el límite máximo de 64 KB.";
+            return false;
+        }
+
+        try
+        {
+            using JsonDocument jsonDoc = JsonDocument.Parse(documentJson, new JsonDocumentOptions { MaxDepth = 16 });
+            JsonElement root = jsonDoc.RootElement;
+
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                hasMissingDocumentNode = true;
+                return true;
+            }
+
+            // Soporta tanto el objeto plano { numeroCedula: ... } como el sobre completo enviado por DemoClient { documentType, document: { ... } }
+            if (JsonElementHelper.TryGetPropertyIgnoreCase(root, "document", out JsonElement innerDoc))
+            {
+                if (innerDoc.ValueKind == JsonValueKind.Object)
+                {
+                    parsedDocument = innerDoc.Clone();
+                }
+                else
+                {
+                    hasMissingDocumentNode = true;
+                }
+                return true;
+            }
+
+            parsedDocument = root.Clone();
+            return true;
+        }
+        catch (JsonException)
+        {
+            errorStatusCode = StatusCodes.Status400BadRequest;
+            errorCode = "INVALID_JSON_FORMAT";
+            errorMessage = "El campo 'documentJson' no tiene una estructura JSON válida.";
+            return false;
+        }
+    }
+
     private FingerprintCandidate? BuildFingerprintCandidate(
         string documentType,
         JsonElement documentElement,
@@ -358,29 +626,33 @@ public class ValidationService : IValidationService
         }
     }
 
-    /// <summary>
-    /// Guarda el registro de validación, sus errores y, si aplica, la huella documental HMAC en PostgreSQL.
-    /// Si <c>_requirePersistence</c> es <c>true</c>, propaga cualquier excepción de base de datos para que
-    /// <see cref="Middlewares.GlobalExceptionMiddleware"/> devuelva un HTTP 500 controlado.
-    /// </summary>
+    private static HuellaDocumental CreateBusinessFingerprintEntity(
+        string documentType,
+        FingerprintCandidate candidate,
+        DateTime timestampUtc) =>
+        new()
+        {
+            CodigoTipoDocumento = documentType,
+            TipoHuella = candidate.TipoHuella,
+            ValorHash = candidate.ValorHash,
+            FechaRegistroUtc = timestampUtc
+        };
+
     private async Task TryPersistValidationResultAsync(
         ValidationResponseDto response,
         string correlationId,
-        FingerprintCandidate? fingerprintToPersist,
+        List<HuellaDocumental>? fingerprintsToPersist,
+        ReporteForense? forensicReport,
         CancellationToken cancellationToken)
     {
-        // Escenario sin DbContext pero con almacén de huellas inyectado (pruebas unitarias de duplicidad)
         if (_dbContext is null)
         {
-            if (_fingerprintStore is not null && fingerprintToPersist is not null)
+            if (_fingerprintStore is not null && fingerprintsToPersist is not null)
             {
-                await _fingerprintStore.SaveAsync(new HuellaDocumental
+                foreach (HuellaDocumental huella in fingerprintsToPersist)
                 {
-                    CodigoTipoDocumento = response.DocumentType,
-                    TipoHuella = fingerprintToPersist.TipoHuella,
-                    ValorHash = fingerprintToPersist.ValorHash,
-                    FechaRegistroUtc = response.ValidatedAtUtc
-                }, cancellationToken);
+                    await _fingerprintStore.SaveAsync(huella, cancellationToken);
+                }
             }
 
             return;
@@ -392,31 +664,43 @@ public class ValidationService : IValidationService
                 .AsNoTracking()
                 .FirstOrDefaultAsync(t => t.Codigo == response.DocumentType, cancellationToken);
 
+            var detalles = response.Errors.Select(err => new DetalleError
+            {
+                Campo = err.Field,
+                CodigoRegla = err.Code,
+                Severidad = "Error",
+                Mensaje = err.Message
+            }).ToList();
+
+            detalles.AddRange(response.Warnings.Select(warn => new DetalleError
+            {
+                Campo = warn.Field,
+                CodigoRegla = warn.Code,
+                Severidad = "Warning",
+                Mensaje = warn.Message
+            }));
+
             var validacionEntity = new Validacion
             {
                 TipoDocumentoId = tipoDoc?.Id,
                 CodigoTipoDocumento = response.DocumentType,
                 EsValido = response.IsValid,
                 TotalErrores = response.Errors.Count,
+                TotalAdvertencias = response.Warnings.Count,
+                NivelRiesgo = response.RiskLevel,
+                PuntajeRiesgo = response.RiskScore,
                 CorrelationId = string.IsNullOrWhiteSpace(correlationId) ? Guid.NewGuid().ToString("N") : correlationId,
                 FechaValidacionUtc = response.ValidatedAtUtc,
-                DetallesError = response.Errors.Select(err => new DetalleError
-                {
-                    Campo = err.Field,
-                    CodigoRegla = err.Code,
-                    Mensaje = err.Message
-                }).ToList()
+                DetallesError = detalles,
+                ReporteForense = forensicReport
             };
 
-            if (fingerprintToPersist is not null)
+            if (fingerprintsToPersist is not null)
             {
-                validacionEntity.HuellasDocumentales.Add(new HuellaDocumental
+                foreach (HuellaDocumental huella in fingerprintsToPersist)
                 {
-                    CodigoTipoDocumento = response.DocumentType,
-                    TipoHuella = fingerprintToPersist.TipoHuella,
-                    ValorHash = fingerprintToPersist.ValorHash,
-                    FechaRegistroUtc = response.ValidatedAtUtc
-                });
+                    validacionEntity.HuellasDocumentales.Add(huella);
+                }
             }
 
             _dbContext.Validaciones.Add(validacionEntity);

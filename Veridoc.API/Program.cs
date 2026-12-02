@@ -1,22 +1,31 @@
 using System.Reflection;
 using System.Text.Json;
 using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.OpenApi;
 using Veridoc.API.Data;
 using Veridoc.API.DTOs;
+using Veridoc.API.Forensics;
 using Veridoc.API.Middlewares;
 using Veridoc.API.Services;
 using Veridoc.API.Validators;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// 1. Endurecimiento (Hardening) del servidor Kestrel: ocultar banner Server y limitar tamaño máximo de cuerpo HTTP a 64 KB
+// 1. Endurecimiento (Hardening) del servidor Kestrel: ocultar banner Server y limitar cuerpo máximo a ~10 MB para multipart
+//    (POST /api/validations mantiene explícitamente [RequestSizeLimit(65_536)] de 64 KB).
 builder.WebHost.ConfigureKestrel(kestrel =>
 {
     kestrel.AddServerHeader = false;
-    kestrel.Limits.MaxRequestBodySize = 65_536;
+    kestrel.Limits.MaxRequestBodySize = 10_551_296;
+});
+
+builder.Services.Configure<FormOptions>(options =>
+{
+    options.MultipartBodyLengthLimit = 10_551_296;
+    options.ValueLengthLimit = 65_536;
 });
 
 // 2. Configuración de controladores, límite de profundidad JSON (MaxDepth = 16) y respuesta 400 estandarizada
@@ -84,10 +93,24 @@ if (!string.IsNullOrWhiteSpace(rawPostgreSqlConnection))
     string normalizedConnection = PostgresConnectionStringHelper.Normalize(rawPostgreSqlConnection);
     builder.Services.AddDbContext<VeridocDbContext>(options =>
         options.UseNpgsql(normalizedConnection));
+    builder.Services.AddScoped<IDocumentFingerprintStore, EfDocumentFingerprintStore>();
 }
 
-// 5. Registro de validadores de documentos, servicio de huellas HMAC-SHA256 y servicio orquestador de validaciones
+// 5. Registro de validadores de documentos, servicio de huellas, escáner de malware, motor forense y orquestador
 builder.Services.AddSingleton<IFingerprintService, FingerprintService>();
+if (builder.Configuration.GetValue("MalwareScanning:Enabled", true))
+{
+    string malwareProvider = builder.Configuration["MalwareScanning:Provider"] ?? "EicarDemo";
+    if (string.Equals(malwareProvider, "ClamAv", StringComparison.OrdinalIgnoreCase))
+    {
+        builder.Services.AddScoped<IMalwareScannerService, ClamAvMalwareScannerService>();
+    }
+    else if (string.Equals(malwareProvider, "EicarDemo", StringComparison.OrdinalIgnoreCase))
+    {
+        builder.Services.AddSingleton<IMalwareScannerService, EicarDemoMalwareScannerService>();
+    }
+}
+builder.Services.AddScoped<IFileForensicsService, FileForensicsService>();
 builder.Services.AddSingleton<IDocumentValidator, CedulaIdentidadValidator>();
 builder.Services.AddSingleton<IDocumentValidator, FacturaComercialValidator>();
 builder.Services.AddScoped<IValidationService, ValidationService>();

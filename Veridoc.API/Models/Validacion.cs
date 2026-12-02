@@ -33,6 +33,21 @@ public class Validacion
     public int TotalErrores { get; set; }
 
     /// <summary>
+    /// Cantidad total de alertas forenses (<c>Warnings</c>) emitidas en la ejecución.
+    /// </summary>
+    public int TotalAdvertencias { get; set; }
+
+    /// <summary>
+    /// Nivel cualitativo de riesgo antifraude (<c>Low</c>, <c>Medium</c>, <c>High</c>).
+    /// </summary>
+    public string NivelRiesgo { get; set; } = "Low";
+
+    /// <summary>
+    /// Puntaje numérico de riesgo antifraude (<c>0</c> a <c>100</c>).
+    /// </summary>
+    public int PuntajeRiesgo { get; set; }
+
+    /// <summary>
     /// Identificador de correlación HTTP asociado a la solicitud para trazabilidad y auditoría.
     /// </summary>
     public string CorrelationId { get; set; } = string.Empty;
@@ -56,4 +71,9 @@ public class Validacion
     /// Colección de huellas documentales irreversibles (<c>HMAC-SHA256</c>, <c>SHA-256</c>, <c>pHash</c>) asociadas a esta ejecución.
     /// </summary>
     public List<HuellaDocumental> HuellasDocumentales { get; set; } = new();
+
+    /// <summary>
+    /// Reporte forense asociado cuando la validación incluyó un archivo adjunto.
+    /// </summary>
+    public ReporteForense? ReporteForense { get; set; }
 }
