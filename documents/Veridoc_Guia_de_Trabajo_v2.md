@@ -133,7 +133,7 @@
 - [x] **4.3. Cierre, CI y Actualización Documental del Repositorio**
   - `LocalPdfTextExtractorTests.cs` (Caso `#64`) y `FeedbackSystemTests.cs` (11 pruebas) verificados en Release (`102/102` PASS en `558 ms`).
   - `README.md`, `Veridoc_Matriz_Casos_De_Prueba.md` y `.github/workflows/dotnet-ci.yml` sincronizados.
-- [ ] **4.4. Actualización final de `documents/entrega/` (Fase D) y validación manual end-to-end Checklist `#65` (Fase E).**
+- [x] **4.4. Actualización final de `documents/entrega/` (Fase D) y verificación End-to-End en vivo (Fase E: `9/9` escenarios HTTP + seguridad PDF/EICAR PASS; catálogo vivo: `9` reglas cédula + `11` reglas factura = `20` reglas).**
 
 ---
 
