@@ -67,15 +67,19 @@
         factura_comercial: [
             { name: "numeroFactura", label: "Número de factura", type: "text", placeholder: "FAC-0001" },
             { name: "rucEmisor", label: "RUC del emisor", type: "text", placeholder: "1556789-1-700123" },
+            { name: "dv", label: "Dígito verificador (opcional)", type: "text", placeholder: "Ej. 62", optional: true },
             { name: "nombreCliente", label: "Nombre del cliente", type: "text", placeholder: "Distribuidora Istmeña S.A." },
             { name: "fechaEmision", label: "Fecha de emisión", type: "text", placeholder: "2026-02-01" },
             { name: "fechaVencimiento", label: "Fecha de vencimiento", type: "text", placeholder: "2026-03-01" },
             { name: "subtotal", label: "Subtotal", type: "number", step: "0.01", placeholder: "100.00" },
             { name: "itbms", label: "ITBMS", type: "number", step: "0.01", placeholder: "7.00" },
             { name: "total", label: "Total", type: "number", step: "0.01", placeholder: "107.00" },
-            { name: "moneda", label: "Moneda", type: "text", placeholder: "USD" }
+            { name: "moneda", label: "Moneda", type: "text", placeholder: "USD" },
+            { name: "cufe", label: "Código CUFE (opcional)", type: "text", placeholder: "FE01...", optional: true }
         ]
     };
+
+    const VALID_SAMPLE_CUFE = "FE0120000015567891700123000020260601000000000100111234567890123456";
 
     const PRESET_CASES = {
         cedula_valida: {
@@ -112,6 +116,23 @@
                 itbms: 7.00,
                 total: 107.00,
                 moneda: "USD"
+            }
+        },
+        factura_dgi_valida: {
+            documentType: "factura_comercial",
+            document: {
+                numeroFactura: "FAC-2048",
+                rucEmisor: "8-888-8888",
+                dv: "62",
+                nombreCliente: "Hotel Pacífico S.A.",
+                fechaEmision: "2026-06-01",
+                fechaVencimiento: "2026-07-01",
+                subtotal: 100.00,
+                itbms: 10.00,
+                total: 110.00,
+                moneda: "USD",
+                cufe: VALID_SAMPLE_CUFE,
+                qrUrl: `https://dgi-fep.mef.gob.pa/Consultas/FacturasPorCUFE?chFE=${VALID_SAMPLE_CUFE}&iAmb=1`
             }
         },
         factura_invalida: {

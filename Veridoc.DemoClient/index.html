@@ -92,6 +92,7 @@
                                 <option value="cedula_valida">Cédula válida</option>
                                 <option value="cedula_invalida">Cédula con errores</option>
                                 <option value="factura_valida">Factura válida (7%)</option>
+                                <option value="factura_dgi_valida">Factura DGI con DV y CUFE (10%)</option>
                                 <option value="factura_invalida">Factura con errores</option>
                                 <option value="json_malformado">Datos con error de formato</option>
                             </select>
@@ -228,6 +229,19 @@
                                     <span class="forensic-k">Cruce de datos</span>
                                     <span id="forensicCrossCheck" class="forensic-v">No aplica</span>
                                 </div>
+                                <div class="forensic-item">
+                                    <span class="forensic-k">Seguridad del archivo</span>
+                                    <span id="forensicSecurity" class="forensic-v">No aplica</span>
+                                </div>
+                                <div class="forensic-item">
+                                    <span class="forensic-k">Lectura automática</span>
+                                    <span id="forensicAutoExtract" class="forensic-v">Ingreso manual</span>
+                                </div>
+                            </div>
+                            <div id="dgiVerifyRow" class="dgi-verify-row hidden">
+                                <a id="btnVerifyDgi" class="dgi-link-btn" href="#" target="_blank" rel="noopener noreferrer">
+                                    Verificar factura en portal DGI ↗
+                                </a>
                             </div>
                         </div>
 
@@ -275,6 +289,9 @@
                             <div class="tech-ref-row">
                                 <span>Referencia: <code id="correlationIdText">Sin referencia</code></span>
                                 <button type="button" id="btnCopyReference" class="text-btn hidden">Copiar</button>
+                            </div>
+                            <div id="forensicSha256Row" class="tech-sha-row hidden">
+                                <span>Huella SHA-256: <code id="forensicSha256Text">—</code></span>
                             </div>
                             <pre id="responseJsonViewer"></pre>
                         </details>
