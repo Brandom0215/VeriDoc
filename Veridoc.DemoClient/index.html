@@ -8,7 +8,7 @@
     <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-    <!-- Barra superior limpia y minimalista -->
+    <!-- Barra superior -->
     <header class="topbar">
         <div class="topbar-inner">
             <div class="brand">
@@ -28,32 +28,32 @@
             </nav>
 
             <div class="topbar-actions">
-                <button type="button" id="btnCheckHealth" class="status-pill" title="Clic para comprobar conexión con la API">
+                <button type="button" id="btnCheckHealth" class="status-pill" title="Comprobar conexión con el servidor">
                     <span id="healthIndicator" class="status-dot dot-neutral"></span>
                     <span id="healthText">Verificando...</span>
                 </button>
 
                 <div class="settings-anchor">
-                    <button type="button" id="btnToggleSettings" class="icon-btn" aria-expanded="false" aria-controls="settingsPopover" title="Configuración de conexión API">
+                    <button type="button" id="btnToggleSettings" class="icon-btn" aria-expanded="false" aria-controls="settingsPopover" title="Configuración de conexión">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <circle cx="12" cy="12" r="3"></circle>
                             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
                         </svg>
                     </button>
 
-                    <!-- Panel desplegable de conexión API (oculto por defecto para cero ruido visual) -->
-                    <div id="settingsPopover" class="settings-popover hidden" role="dialog" aria-label="Configuración de API">
+                    <!-- Panel desplegable de conexión -->
+                    <div id="settingsPopover" class="settings-popover hidden" role="dialog" aria-label="Configuración de conexión">
                         <div class="popover-header">
-                            <strong>Conexión API</strong>
+                            <strong>Conexión</strong>
                             <button type="button" id="btnCloseSettings" class="text-btn">Listo</button>
                         </div>
                         <div class="field">
-                            <label for="apiBaseUrl">URL del servidor</label>
+                            <label for="apiBaseUrl">Dirección del servidor</label>
                             <input type="url" id="apiBaseUrl" value="http://localhost:5197" placeholder="http://localhost:5197" />
                         </div>
                         <div class="field">
-                            <label for="apiKeyInput">Clave API (X-Api-Key)</label>
-                            <input type="password" id="apiKeyInput" value="veridoc-dev-key-2026" placeholder="Ingrese su API Key" autocomplete="off" />
+                            <label for="apiKeyInput">Clave de acceso</label>
+                            <input type="password" id="apiKeyInput" value="veridoc-dev-key-2026" placeholder="Ingresa tu clave" autocomplete="off" />
                         </div>
                     </div>
                 </div>
@@ -62,12 +62,19 @@
     </header>
 
     <main class="shell">
-        <!-- ================================================================
-             VISTA 1: VALIDAR DOCUMENTO (ESPACIO PRINCIPAL)
-             ================================================================ -->
+        <!-- Aviso discreto cuando el servidor no responde -->
+        <div id="offlineBanner" class="offline-banner hidden" role="alert">
+            <span id="offlineBannerText">No hay conexión con el servidor en este momento.</span>
+            <div class="offline-banner-actions">
+                <button type="button" id="btnBannerRetry" class="banner-btn">Reintentar</button>
+                <button type="button" id="btnBannerSettings" class="banner-link">Configuración</button>
+            </div>
+        </div>
+
+        <!-- Vista 1: Validar documento -->
         <section id="viewValidate" class="view-section">
             <div class="workspace-grid">
-                <!-- Columna Izquierda: Documento y Carga de Archivos -->
+                <!-- Columna izquierda: Archivo y datos -->
                 <div class="card">
                     <div class="card-header">
                         <div class="segmented" role="tablist" aria-label="Tipo de documento">
@@ -79,7 +86,6 @@
                             </button>
                         </div>
 
-                        <!-- Selector discreto de ejemplos rápidos -->
                         <div class="preset-menu-wrap">
                             <select id="presetSelect" class="compact-select" aria-label="Cargar caso de ejemplo">
                                 <option value="">Cargar ejemplo...</option>
@@ -87,19 +93,19 @@
                                 <option value="cedula_invalida">Cédula con errores</option>
                                 <option value="factura_valida">Factura válida (7%)</option>
                                 <option value="factura_invalida">Factura con errores</option>
-                                <option value="json_malformado">JSON mal formado (400)</option>
+                                <option value="json_malformado">Datos con error de formato</option>
                             </select>
                         </div>
                     </div>
 
-                    <!-- Bloque de Carga de Archivos (Drag & Drop) -->
+                    <!-- Carga de archivos -->
                     <div class="upload-section">
                         <div class="section-row">
                             <span class="section-label">Archivo del documento</span>
                             <span class="section-hint">PDF, JPG o PNG · Máx. 10 MB</span>
                         </div>
 
-                        <!-- Ranuras para Cédula (Anverso + Reverso) -->
+                        <!-- Ranuras para Cédula -->
                         <div id="cedulaUploadGrid" class="upload-grid two-slots">
                             <div class="dropzone" id="dropzoneFront" data-slot="front" tabindex="0" role="button" aria-label="Subir anverso de la cédula">
                                 <input type="file" id="fileInputFront" class="file-input-hidden" accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf" />
@@ -115,7 +121,7 @@
                                 <div class="dropzone-preview hidden" id="previewFront"></div>
                             </div>
 
-                            <div class="dropzone" id="dropzoneBack" data-slot="back" tabindex="0" role="button" aria-label="Subir reverso de la cédula (QR y MRZ)">
+                            <div class="dropzone" id="dropzoneBack" data-slot="back" tabindex="0" role="button" aria-label="Subir reverso de la cédula">
                                 <input type="file" id="fileInputBack" class="file-input-hidden" accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf" />
                                 <div class="dropzone-empty" id="emptyBack">
                                     <svg class="upload-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -124,14 +130,14 @@
                                         <rect x="3" y="14" width="7" height="7"></rect>
                                         <path d="M14 14h3v3h-3zM19 19h2v2h-2zM14 19h2v2h-2zM19 14h2v2h-2z"></path>
                                     </svg>
-                                    <span class="dropzone-title">Reverso (QR / MRZ)</span>
-                                    <span class="dropzone-sub">Opcional · Cruce trasero</span>
+                                    <span class="dropzone-title">Reverso</span>
+                                    <span class="dropzone-sub">Opcional · Para verificación adicional</span>
                                 </div>
                                 <div class="dropzone-preview hidden" id="previewBack"></div>
                             </div>
                         </div>
 
-                        <!-- Ranura única para Factura Comercial -->
+                        <!-- Ranura para Factura -->
                         <div id="facturaUploadGrid" class="upload-grid one-slot hidden">
                             <div class="dropzone dropzone-wide" id="dropzoneInvoice" data-slot="invoice" tabindex="0" role="button" aria-label="Subir archivo de factura comercial">
                                 <input type="file" id="fileInputInvoice" class="file-input-hidden" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" />
@@ -142,8 +148,8 @@
                                         <line x1="12" y1="18" x2="12" y2="12"></line>
                                         <polyline points="9 15 12 12 15 15"></polyline>
                                     </svg>
-                                    <span class="dropzone-title">Arrastra la factura electrónica (PDF o imagen)</span>
-                                    <span class="dropzone-sub">O haz clic para seleccionar desde tu equipo</span>
+                                    <span class="dropzone-title">Arrastra la factura (PDF o foto)</span>
+                                    <span class="dropzone-sub">O haz clic para seleccionarla desde tu equipo</span>
                                 </div>
                                 <div class="dropzone-preview hidden" id="previewInvoice"></div>
                             </div>
@@ -152,24 +158,23 @@
                         <p id="fileValidationMsg" class="inline-alert hidden" role="alert"></p>
                     </div>
 
-                    <!-- Separador sutil + Selector Formulario / JSON -->
+                    <!-- Datos del documento -->
                     <div class="data-section">
                         <div class="section-row">
-                            <span class="section-label">Datos estructurados</span>
+                            <span class="section-label">Datos del documento</span>
                             <div class="inline-tabs" role="tablist">
                                 <button type="button" id="tabFormMode" class="inline-tab active" role="tab" aria-selected="true">Formulario</button>
-                                <button type="button" id="tabJsonMode" class="inline-tab" role="tab" aria-selected="false">JSON</button>
+                                <button type="button" id="tabJsonMode" class="inline-tab" role="tab" aria-selected="false">Avanzado</button>
                             </div>
                         </div>
 
                         <div id="dynamicFormContainer" class="fields-grid"></div>
 
                         <div id="rawJsonContainer" class="hidden">
-                            <textarea id="rawJsonTextarea" class="json-editor" rows="11" spellcheck="false" aria-label="Editor JSON de solicitud"></textarea>
+                            <textarea id="rawJsonTextarea" class="json-editor" rows="11" spellcheck="false" aria-label="Editor avanzado de datos"></textarea>
                         </div>
                     </div>
 
-                    <!-- Acción principal única y clara -->
                     <div class="card-footer">
                         <button type="button" id="btnValidate" class="btn-primary">
                             Validar documento
@@ -180,9 +185,8 @@
                     </div>
                 </div>
 
-                <!-- Columna Derecha: Diagnóstico Limpio -->
+                <!-- Columna derecha: Resultado -->
                 <div class="card result-panel">
-                    <!-- Estado inicial vacío -->
                     <div id="emptyResultState" class="empty-state">
                         <div class="empty-icon" aria-hidden="true">
                             <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -190,58 +194,47 @@
                                 <path d="m9 12 2 2 4-4"></path>
                             </svg>
                         </div>
-                        <h2>Listo para analizar</h2>
-                        <p>Adjunta un archivo o completa los datos del documento y presiona <strong>Validar documento</strong>.</p>
+                        <h2>Listo para validar</h2>
+                        <p>Adjunta un archivo o completa los datos y presiona <strong>Validar documento</strong>.</p>
                     </div>
 
-                    <!-- Estado con resultado -->
                     <div id="activeResultState" class="result-content hidden">
-                        <!-- Veredicto principal -->
+                        <!-- Resumen principal sin información técnica -->
                         <div id="resultSummaryCard" class="verdict-card">
                             <div class="verdict-head">
                                 <span id="verdictBadge" class="verdict-badge">—</span>
-                                <div class="meta-chips">
-                                    <span id="httpStatusBadge" class="meta-chip">200</span>
-                                    <span id="elapsedTimeText" class="meta-chip">0 ms</span>
-                                </div>
                             </div>
                             <h2 id="resultTitle">—</h2>
                             <p id="resultDescription"></p>
-                            <div class="correlation-line">
-                                <span>ID de trazabilidad:</span>
-                                <code id="correlationIdText">-</code>
-                            </div>
+                            <p id="resultHint" class="verdict-hint hidden"></p>
+                            <div id="resultActions" class="verdict-actions hidden"></div>
                         </div>
 
-                        <!-- Panel Forense y Riesgo (aparece cuando el backend envía forensics/riskScore v2.0) -->
+                        <!-- Resumen de revisión del archivo -->
                         <div id="forensicsCard" class="forensics-card hidden">
                             <div class="forensics-head">
-                                <span class="section-label">Análisis forense y riesgo</span>
-                                <span id="riskBadge" class="risk-badge risk-low">Riesgo bajo · 0/100</span>
+                                <span class="section-label">Revisión del archivo</span>
+                                <span id="riskBadge" class="risk-badge risk-low">Riesgo bajo</span>
                             </div>
                             <div class="risk-bar-track">
                                 <div id="riskBarFill" class="risk-bar-fill"></div>
                             </div>
                             <div class="forensics-grid">
                                 <div class="forensic-item">
-                                    <span class="forensic-k">Software detectado</span>
-                                    <span id="forensicSoftware" class="forensic-v">Ninguno</span>
+                                    <span class="forensic-k">Edición detectada</span>
+                                    <span id="forensicSoftware" class="forensic-v">Sin edición detectada</span>
                                 </div>
                                 <div class="forensic-item">
-                                    <span class="forensic-k">Cruce QR / MRZ</span>
+                                    <span class="forensic-k">Cruce de datos</span>
                                     <span id="forensicCrossCheck" class="forensic-v">No aplica</span>
-                                </div>
-                                <div class="forensic-item full-span">
-                                    <span class="forensic-k">Huella SHA-256</span>
-                                    <code id="forensicSha256" class="forensic-hash">—</code>
                                 </div>
                             </div>
                         </div>
 
-                        <!-- Tabla de Errores de Regla -->
+                        <!-- Detalle de puntos por corregir -->
                         <div id="errorsSection" class="findings-block hidden">
                             <div class="findings-head">
-                                <h3>Errores de validación</h3>
+                                <h3>Puntos por corregir</h3>
                                 <span id="errorCountText" class="count-pill count-error">0</span>
                             </div>
                             <div class="table-box">
@@ -249,7 +242,6 @@
                                     <thead>
                                         <tr>
                                             <th>Campo</th>
-                                            <th>Regla</th>
                                             <th>Detalle</th>
                                         </tr>
                                     </thead>
@@ -258,10 +250,10 @@
                             </div>
                         </div>
 
-                        <!-- Tabla de Alertas Forenses (Warnings) -->
+                        <!-- Observaciones adicionales -->
                         <div id="warningsSection" class="findings-block hidden">
                             <div class="findings-head">
-                                <h3>Alertas forenses</h3>
+                                <h3>Observaciones</h3>
                                 <span id="warningCountText" class="count-pill count-warn">0</span>
                             </div>
                             <div class="table-box">
@@ -269,7 +261,6 @@
                                     <thead>
                                         <tr>
                                             <th>Origen</th>
-                                            <th>Código</th>
                                             <th>Detalle</th>
                                         </tr>
                                     </thead>
@@ -278,9 +269,13 @@
                             </div>
                         </div>
 
-                        <!-- JSON técnico colapsable (cerrado por defecto para mantener la vista limpia) -->
+                        <!-- Detalles técnicos ocultos por defecto -->
                         <details class="json-disclosure">
-                            <summary>Inspeccionar respuesta JSON</summary>
+                            <summary>Ver detalles técnicos</summary>
+                            <div class="tech-ref-row">
+                                <span>Referencia: <code id="correlationIdText">Sin referencia</code></span>
+                                <button type="button" id="btnCopyReference" class="text-btn hidden">Copiar</button>
+                            </div>
                             <pre id="responseJsonViewer"></pre>
                         </details>
                     </div>
@@ -288,15 +283,13 @@
             </div>
         </section>
 
-        <!-- ================================================================
-             VISTA 2: HISTORIAL DE VALIDACIONES (POSTGRESQL)
-             ================================================================ -->
+        <!-- Vista 2: Historial -->
         <section id="viewHistory" class="view-section hidden">
             <div class="card">
                 <div class="view-header">
                     <div>
-                        <h2>Historial de auditoría</h2>
-                        <p class="view-sub">Registros recientes en PostgreSQL sin almacenar datos personales ni archivos.</p>
+                        <h2>Historial de validaciones</h2>
+                        <p class="view-sub">Registros recientes sin guardar datos personales ni archivos.</p>
                     </div>
                     <button type="button" id="btnRefreshHistory" class="btn-secondary">Actualizar</button>
                 </div>
@@ -304,15 +297,13 @@
             </div>
         </section>
 
-        <!-- ================================================================
-             VISTA 3: CATÁLOGO DE REGLAS ACTIVAS
-             ================================================================ -->
+        <!-- Vista 3: Reglas -->
         <section id="viewRules" class="view-section hidden">
             <div class="card">
                 <div class="view-header">
                     <div>
-                        <h2>Catálogo de reglas</h2>
-                        <p class="view-sub">Reglas activas expuestas por el motor de validación del servidor.</p>
+                        <h2>Reglas de validación</h2>
+                        <p class="view-sub">Verificaciones activas para cada tipo de documento.</p>
                     </div>
                     <button type="button" id="btnRefreshCatalog" class="btn-secondary">Actualizar</button>
                 </div>
@@ -322,9 +313,21 @@
     </main>
 
     <footer class="footer">
-        VeriDoc · Validación determinista basada en reglas · Procesamiento en memoria (Ley 81 de 2019)
+        VeriDoc · Validación documental segura · Tus archivos se procesan en memoria y no se almacenan
     </footer>
 
-    <script src="app.js"></script>
+    <!-- Contenedor de avisos discretos -->
+    <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="false"></div>
+
+    <!-- Módulos ordenados (compatibles con apertura local y servidor web) -->
+    <script src="js/config.js"></script>
+    <script src="js/feedback/catalog.js"></script>
+    <script src="js/feedback/resolver.js"></script>
+    <script src="js/feedback/toast.js"></script>
+    <script src="js/api/client.js"></script>
+    <script src="js/ui/upload.js"></script>
+    <script src="js/ui/results.js"></script>
+    <script src="js/ui/views.js"></script>
+    <script src="js/app.js"></script>
 </body>
 </html>

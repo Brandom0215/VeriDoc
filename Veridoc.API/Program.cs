@@ -1,5 +1,4 @@
 using System.Reflection;
-using System.Text.Json;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
@@ -8,6 +7,7 @@ using Microsoft.OpenApi;
 using Veridoc.API.Data;
 using Veridoc.API.DTOs;
 using Veridoc.API.Extraction;
+using Veridoc.API.Feedback;
 using Veridoc.API.Forensics;
 using Veridoc.API.Middlewares;
 using Veridoc.API.Services;
@@ -40,13 +40,9 @@ builder.Services
     {
         options.InvalidModelStateResponseFactory = context =>
         {
-            var errorResponse = new ApiErrorResponseDto
-            {
-                ErrorCode = "INVALID_REQUEST_FORMAT",
-                Message = "La estructura JSON de la solicitud no es válida o no pudo procesarse correctamente.",
-                CorrelationId = context.HttpContext.TraceIdentifier,
-                TimestampUtc = DateTime.UtcNow
-            };
+            ApiErrorResponseDto errorResponse = ApiErrorFactory.Create(
+                FeedbackCodes.InvalidRequestFormat,
+                context.HttpContext.TraceIdentifier);
 
             return new BadRequestObjectResult(errorResponse);
         };
@@ -59,17 +55,11 @@ builder.Services.AddRateLimiter(rateLimiter =>
 
     rateLimiter.OnRejected = async (context, cancellationToken) =>
     {
-        context.HttpContext.Response.ContentType = "application/json; charset=utf-8";
-        var errorDto = new ApiErrorResponseDto
-        {
-            ErrorCode = "RATE_LIMIT_EXCEEDED",
-            Message = "Se ha excedido el límite de solicitudes permitidas por minuto. Intente nuevamente en unos segundos.",
-            CorrelationId = context.HttpContext.TraceIdentifier,
-            TimestampUtc = DateTime.UtcNow
-        };
-
-        var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
-        await context.HttpContext.Response.WriteAsync(JsonSerializer.Serialize(errorDto, jsonOptions), cancellationToken);
+        await ApiErrorFactory.WriteErrorAsync(
+            context.HttpContext,
+            StatusCodes.Status429TooManyRequests,
+            FeedbackCodes.RateLimitExceeded,
+            cancellationToken: cancellationToken);
     };
 
     rateLimiter.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>

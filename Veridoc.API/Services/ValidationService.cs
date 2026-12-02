@@ -3,9 +3,11 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
 using Veridoc.API.Data;
 using Veridoc.API.DTOs;
 using Veridoc.API.Extraction;
+using Veridoc.API.Feedback;
 using Veridoc.API.Forensics;
 using Veridoc.API.Models;
 using Veridoc.API.Validators;
@@ -216,13 +218,7 @@ public class ValidationService : IValidationService
             return new ValidationWithFileOutcome
             {
                 StatusCode = StatusCodes.Status400BadRequest,
-                ErrorResponse = new ApiErrorResponseDto
-                {
-                    ErrorCode = "MISSING_FILE",
-                    Message = "Debe adjuntar al menos un archivo en formato PDF, JPEG o PNG.",
-                    CorrelationId = correlationId,
-                    TimestampUtc = DateTime.UtcNow
-                }
+                ErrorResponse = ApiErrorFactory.Create(FeedbackCodes.MissingFile, correlationId)
             };
         }
 
@@ -243,13 +239,7 @@ public class ValidationService : IValidationService
             return new ValidationWithFileOutcome
             {
                 StatusCode = jsonErrorStatus,
-                ErrorResponse = new ApiErrorResponseDto
-                {
-                    ErrorCode = jsonErrorCode!,
-                    Message = jsonErrorMessage!,
-                    CorrelationId = correlationId,
-                    TimestampUtc = DateTime.UtcNow
-                }
+                ErrorResponse = ApiErrorFactory.Create(jsonErrorCode!, correlationId, jsonErrorMessage)
             };
         }
 
@@ -265,13 +255,10 @@ public class ValidationService : IValidationService
             return new ValidationWithFileOutcome
             {
                 StatusCode = forensicsResult.RejectionStatusCode.Value,
-                ErrorResponse = new ApiErrorResponseDto
-                {
-                    ErrorCode = forensicsResult.RejectionErrorCode!,
-                    Message = forensicsResult.RejectionMessage!,
-                    CorrelationId = correlationId,
-                    TimestampUtc = DateTime.UtcNow
-                }
+                ErrorResponse = ApiErrorFactory.Create(
+                    forensicsResult.RejectionErrorCode!,
+                    correlationId,
+                    forensicsResult.RejectionMessage)
             };
         }
 
@@ -303,9 +290,9 @@ public class ValidationService : IValidationService
                     warnings.Add(new ValidationWarningDto
                     {
                         Field = "file.text",
-                        Code = "PDF_NO_SELECTABLE_TEXT",
+                        Code = FeedbackCodes.PdfNoSelectableText,
                         Severity = "Info",
-                        Message = "El PDF no contiene texto seleccionable (posible escaneo) y no hay un proveedor OCR externo configurado."
+                        Message = "El PDF parece escaneado y no se pudo leer texto automáticamente. Completa los campos manualmente."
                     });
                 }
             }
@@ -341,8 +328,8 @@ public class ValidationService : IValidationService
             errors.Add(new ValidationErrorDto
             {
                 Field = "document",
-                Code = "REQUIRED_FIELD",
-                Message = "El campo 'documentJson' es obligatorio o debe adjuntarse un PDF nativo con texto seleccionable."
+                Code = FeedbackCodes.RequiredField,
+                Message = "Completa los datos del documento o adjunta un PDF con texto legible."
             });
         }
 
@@ -484,17 +471,25 @@ public class ValidationService : IValidationService
     {
         if (_dbContext is null)
         {
-            throw new InvalidOperationException("El contexto de base de datos PostgreSQL no está disponible.");
+            throw new DatabaseUnavailableException("El contexto de base de datos no está configurado.");
         }
 
         int safeLimit = Math.Clamp(limit, 1, 100);
 
-        List<Validacion> records = await _dbContext.Validaciones
-            .AsNoTracking()
-            .Include(v => v.DetallesError)
-            .OrderByDescending(v => v.FechaValidacionUtc)
-            .Take(safeLimit)
-            .ToListAsync(cancellationToken);
+        List<Validacion> records;
+        try
+        {
+            records = await _dbContext.Validaciones
+                .AsNoTracking()
+                .Include(v => v.DetallesError)
+                .OrderByDescending(v => v.FechaValidacionUtc)
+                .Take(safeLimit)
+                .ToListAsync(cancellationToken);
+        }
+        catch (NpgsqlException ex)
+        {
+            throw new DatabaseUnavailableException("No fue posible consultar el historial en la base de datos.", ex);
+        }
 
         return records.Select(r => new ValidationHistoryItemDto
         {
@@ -642,8 +637,8 @@ public class ValidationService : IValidationService
         if (Encoding.UTF8.GetByteCount(documentJson) > MaxDocumentJsonBytes)
         {
             errorStatusCode = StatusCodes.Status413PayloadTooLarge;
-            errorCode = "DOCUMENT_JSON_TOO_LARGE";
-            errorMessage = "El campo 'documentJson' supera el límite máximo de 64 KB.";
+            errorCode = FeedbackCodes.DocumentJsonTooLarge;
+            errorMessage = FeedbackMessages.Get(FeedbackCodes.DocumentJsonTooLarge).Message;
             return false;
         }
 
@@ -678,8 +673,8 @@ public class ValidationService : IValidationService
         catch (JsonException)
         {
             errorStatusCode = StatusCodes.Status400BadRequest;
-            errorCode = "INVALID_JSON_FORMAT";
-            errorMessage = "El campo 'documentJson' no tiene una estructura JSON válida.";
+            errorCode = FeedbackCodes.InvalidJsonFormat;
+            errorMessage = FeedbackMessages.Get(FeedbackCodes.InvalidJsonFormat).Message;
             return false;
         }
     }

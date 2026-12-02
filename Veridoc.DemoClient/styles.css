@@ -1154,3 +1154,203 @@ body {
     font-size: 0.76rem;
     color: var(--ink-soft);
 }
+
+/* ==========================================================================
+   Retroalimentación discreta (Banner, Toasts, Errores por campo y Acciones)
+   ========================================================================== */
+
+.offline-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+    margin-bottom: 1.15rem;
+    padding: 0.72rem 1rem;
+    border-radius: var(--radius-md);
+    background: var(--warn-bg);
+    border: 1px solid var(--warn-border);
+    color: var(--warn-ink);
+    font-size: 0.84rem;
+    font-weight: 500;
+}
+
+.offline-banner-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+}
+
+.banner-btn {
+    border: 1px solid var(--warn-border);
+    background: #ffffff;
+    color: var(--warn-ink);
+    font-size: 0.78rem;
+    font-weight: 700;
+    padding: 0.32rem 0.75rem;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+}
+
+.banner-btn:hover {
+    background: #fef3c7;
+}
+
+.banner-link {
+    border: none;
+    background: none;
+    color: var(--warn-ink);
+    font-size: 0.78rem;
+    font-weight: 600;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.field-error {
+    font-size: 0.75rem;
+    color: var(--err-ink);
+    line-height: 1.35;
+}
+
+.verdict-hint {
+    margin-top: 0.45rem;
+    font-size: 0.8rem;
+    opacity: 0.85;
+}
+
+.verdict-actions {
+    margin-top: 0.8rem;
+    display: flex;
+    gap: 0.5rem;
+}
+
+.verdict-action-btn {
+    border: 1px solid currentColor;
+    background: rgba(255, 255, 255, 0.78);
+    color: inherit;
+    font-size: 0.78rem;
+    font-weight: 700;
+    padding: 0.38rem 0.82rem;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+}
+
+.verdict-action-btn:hover {
+    background: #ffffff;
+}
+
+.finding-field {
+    font-weight: 600;
+    color: var(--ink);
+    white-space: nowrap;
+}
+
+.rule-name {
+    display: block;
+    font-size: 0.84rem;
+    color: #1e3a8a;
+    margin-bottom: 0.15rem;
+}
+
+.tech-ref-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.45rem 0.85rem;
+    border-top: 1px solid var(--border);
+    font-size: 0.76rem;
+    color: var(--ink-muted);
+}
+
+.tech-ref-row code {
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    color: var(--ink);
+}
+
+.state-message {
+    border-radius: var(--radius-md);
+    padding: 1rem 1.15rem;
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.35rem;
+    font-size: 0.85rem;
+}
+
+.state-message strong {
+    font-size: 0.92rem;
+}
+
+.state-message .state-hint {
+    font-size: 0.8rem;
+    opacity: 0.85;
+    margin-bottom: 0.25rem;
+}
+
+.state-msg-warn {
+    background: var(--warn-bg);
+    border-color: var(--warn-border);
+    color: var(--warn-ink);
+}
+
+.state-msg-invalid {
+    background: var(--err-bg);
+    border-color: var(--err-border);
+    color: var(--err-ink);
+}
+
+/* Toasts discretos */
+.toast-container {
+    position: fixed;
+    right: 1.25rem;
+    bottom: 1.25rem;
+    z-index: 80;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    max-width: 340px;
+    pointer-events: none;
+}
+
+.toast {
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.65rem 0.9rem;
+    border-radius: var(--radius-sm);
+    background: #0f172a;
+    color: #f8fafc;
+    font-size: 0.81rem;
+    font-weight: 500;
+    box-shadow: var(--shadow-md);
+    cursor: pointer;
+    animation: toast-in 0.18s ease-out;
+    transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.toast-leaving {
+    opacity: 0;
+    transform: translateY(6px);
+}
+
+.toast-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: #38bdf8;
+}
+
+.toast-success .toast-dot { background: #34d399; }
+.toast-warn .toast-dot { background: #fbbf24; }
+.toast-error .toast-dot { background: #f87171; }
+
+@keyframes toast-in {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+}

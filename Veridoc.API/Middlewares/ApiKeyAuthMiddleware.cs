@@ -1,8 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
-using Veridoc.API.DTOs;
+using Veridoc.API.Feedback;
 
 namespace Veridoc.API.Middlewares;
 
@@ -52,27 +51,27 @@ public class ApiKeyAuthMiddleware
 
         string? expectedApiKey = _configuration["Authentication:ApiKey"];
 
-        // Si no se ha configurado la API Key en el servidor, se bloquea el acceso de forma controlada
+        // Si no hay clave configurada en el servidor, bloquea el acceso de forma segura
         if (string.IsNullOrWhiteSpace(expectedApiKey))
         {
             _logger.LogWarning(
                 "La clave 'Authentication:ApiKey' no está configurada en el servidor. CorrelationId: {CorrelationId}",
                 context.TraceIdentifier);
 
-            await WriteUnauthorizedResponseAsync(
+            await ApiErrorFactory.WriteErrorAsync(
                 context,
-                "SERVICE_AUTH_NOT_CONFIGURED",
-                "El servicio de autenticación no está configurado correctamente en el servidor.");
+                (int)HttpStatusCode.Unauthorized,
+                FeedbackCodes.ServiceAuthNotConfigured);
             return;
         }
 
         if (!context.Request.Headers.TryGetValue(ApiKeyHeaderName, out var extractedApiKey) ||
             string.IsNullOrWhiteSpace(extractedApiKey))
         {
-            await WriteUnauthorizedResponseAsync(
+            await ApiErrorFactory.WriteErrorAsync(
                 context,
-                "MISSING_API_KEY",
-                $"Se requiere la cabecera '{ApiKeyHeaderName}' para consumir este endpoint.");
+                (int)HttpStatusCode.Unauthorized,
+                FeedbackCodes.MissingApiKey);
             return;
         }
 
@@ -83,10 +82,10 @@ public class ApiKeyAuthMiddleware
                 context.Request.Path,
                 context.TraceIdentifier);
 
-            await WriteUnauthorizedResponseAsync(
+            await ApiErrorFactory.WriteErrorAsync(
                 context,
-                "INVALID_API_KEY",
-                "La clave de API proporcionada no es válida.");
+                (int)HttpStatusCode.Unauthorized,
+                FeedbackCodes.InvalidApiKey);
             return;
         }
 
@@ -111,29 +110,5 @@ public class ApiKeyAuthMiddleware
         byte[] providedBytes = Encoding.UTF8.GetBytes(provided);
 
         return CryptographicOperations.FixedTimeEquals(expectedBytes, providedBytes);
-    }
-
-    /// <summary>
-    /// Escribe una respuesta HTTP 401 estandarizada en formato JSON.
-    /// </summary>
-    private static async Task WriteUnauthorizedResponseAsync(HttpContext context, string errorCode, string message)
-    {
-        context.Response.StatusCode = (int)HttpStatusCode.Unauthorized;
-        context.Response.ContentType = "application/json; charset=utf-8";
-
-        var errorResponse = new ApiErrorResponseDto
-        {
-            ErrorCode = errorCode,
-            Message = message,
-            CorrelationId = context.TraceIdentifier,
-            TimestampUtc = DateTime.UtcNow
-        };
-
-        var jsonOptions = new JsonSerializerOptions
-        {
-            PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-        };
-
-        await context.Response.WriteAsync(JsonSerializer.Serialize(errorResponse, jsonOptions));
     }
 }

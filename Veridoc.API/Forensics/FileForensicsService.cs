@@ -9,6 +9,7 @@ using SixLabors.ImageSharp.PixelFormats;
 using UglyToad.PdfPig;
 using Veridoc.API.Data;
 using Veridoc.API.DTOs;
+using Veridoc.API.Feedback;
 using Veridoc.API.Services;
 
 namespace Veridoc.API.Forensics;
@@ -197,16 +198,16 @@ public class FileForensicsService : IFileForensicsService
         {
             return SingleFileOutcome.Reject(
                 StatusCodes.Status400BadRequest,
-                "EMPTY_FILE",
-                $"El archivo '{fieldName}' está vacío.");
+                FeedbackCodes.EmptyFile,
+                FeedbackMessages.EmptyFileFor(fieldName));
         }
 
         if (formFile.Length > IFileForensicsService.MaxFileSizeBytes)
         {
             return SingleFileOutcome.Reject(
                 StatusCodes.Status413PayloadTooLarge,
-                "FILE_TOO_LARGE",
-                $"El archivo '{fieldName}' supera el límite máximo permitido de 10 MB.");
+                FeedbackCodes.FileTooLarge,
+                FeedbackMessages.FileTooLargeFor(fieldName));
         }
 
         byte[] fileBytes;
@@ -217,8 +218,8 @@ public class FileForensicsService : IFileForensicsService
             {
                 return SingleFileOutcome.Reject(
                     StatusCodes.Status413PayloadTooLarge,
-                    "FILE_TOO_LARGE",
-                    $"El archivo '{fieldName}' supera el límite máximo permitido de 10 MB.");
+                    FeedbackCodes.FileTooLarge,
+                    FeedbackMessages.FileTooLargeFor(fieldName));
             }
 
             fileBytes = memoryStream.ToArray();
@@ -228,8 +229,8 @@ public class FileForensicsService : IFileForensicsService
         {
             return SingleFileOutcome.Reject(
                 StatusCodes.Status415UnsupportedMediaType,
-                "UNSUPPORTED_FILE_SIGNATURE",
-                $"La firma binaria del archivo '{fieldName}' no corresponde a un PDF, JPEG o PNG válido.");
+                FeedbackCodes.UnsupportedFileSignature,
+                FeedbackMessages.UnsupportedSignatureFor(fieldName));
         }
 
         var errors = new List<ValidationErrorDto>();
@@ -253,29 +254,29 @@ public class FileForensicsService : IFileForensicsService
                 {
                     return SingleFileOutcome.Reject(
                         StatusCodes.Status503ServiceUnavailable,
-                        "MALWARE_SCANNER_UNAVAILABLE",
-                        "El servicio de inspección de malware no está disponible temporalmente.");
+                        FeedbackCodes.MalwareScannerUnavailable,
+                        FeedbackMessages.Get(FeedbackCodes.MalwareScannerUnavailable).Message);
                 }
 
                 warnings.Add(new ValidationWarningDto
                 {
                     Field = $"{fieldName}.security",
-                    Code = "MALWARE_SCAN_SKIPPED",
+                    Code = FeedbackCodes.MalwareScanSkipped,
                     Severity = "Medium",
-                    Message = $"No pudo completarse el escaneo de malware ({scanResult.ProviderName})."
+                    Message = "No pudo completarse la revisión de seguridad del archivo."
                 });
                 riskScore += 15;
             }
             else if (scanResult.IsMalicious)
             {
                 string detailMessage = scanResult.IsSimulated
-                    ? $"Se detectó el patrón de prueba antivirus EICAR en modo demostración ({scanResult.ThreatName})."
-                    : $"El archivo fue bloqueado por detección de malware ({scanResult.ThreatName}).";
+                    ? "El archivo contiene una firma de prueba de seguridad y fue bloqueado."
+                    : "El archivo fue bloqueado por motivos de seguridad.";
 
                 errors.Add(new ValidationErrorDto
                 {
                     Field = fieldName,
-                    Code = "MALWARE_DETECTED",
+                    Code = FeedbackCodes.MalwareDetected,
                     Message = detailMessage
                 });
 
@@ -306,8 +307,8 @@ public class FileForensicsService : IFileForensicsService
                 errors.Add(new ValidationErrorDto
                 {
                     Field = fieldName,
-                    Code = "DUPLICATE_EXACT_FILE",
-                    Message = "Este archivo exacto ya fue registrado previamente en el sistema (huella SHA-256 duplicada)."
+                    Code = FeedbackCodes.DuplicateExactFile,
+                    Message = "Este archivo ya fue registrado anteriormente."
                 });
                 riskScore += 60;
             }
@@ -328,8 +329,8 @@ public class FileForensicsService : IFileForensicsService
             {
                 return SingleFileOutcome.Reject(
                     StatusCodes.Status400BadRequest,
-                    "CORRUPT_FILE",
-                    pdfFailure ?? "El archivo PDF está corrupto o no pudo analizarse correctamente.");
+                    FeedbackCodes.CorruptFile,
+                    pdfFailure ?? "El archivo PDF está dañado o no se pudo leer.");
             }
 
             if (activeContentIndicators.Count > 0)
@@ -337,8 +338,8 @@ public class FileForensicsService : IFileForensicsService
                 errors.Add(new ValidationErrorDto
                 {
                     Field = fieldName,
-                    Code = "SUSPICIOUS_PDF_ACTIVE_CONTENT",
-                    Message = $"El PDF contiene contenido activo o acciones riesgosas no permitidas ({string.Join(", ", activeContentIndicators)})."
+                    Code = FeedbackCodes.SuspiciousPdfActiveContent,
+                    Message = "El PDF contiene elementos interactivos o scripts no permitidos por seguridad."
                 });
                 riskScore = 100;
                 hasSecurityBlock = true;
@@ -376,8 +377,8 @@ public class FileForensicsService : IFileForensicsService
                         errors.Add(new ValidationErrorDto
                         {
                             Field = fieldName,
-                            Code = "DUPLICATE_VISUAL_DOCUMENT",
-                            Message = "Se detectó una imagen visualmente equivalente registrada previamente (similitud perceptual pHash)."
+                            Code = FeedbackCodes.DuplicateVisualDocument,
+                            Message = "Se detectó una imagen muy similar ya registrada anteriormente."
                         });
                         riskScore += 60;
                     }
@@ -393,9 +394,9 @@ public class FileForensicsService : IFileForensicsService
                 warnings.Add(new ValidationWarningDto
                 {
                     Field = $"{fieldName}.metadata",
-                    Code = "FORENSIC_EDITING_SOFTWARE_DETECTED",
+                    Code = FeedbackCodes.ForensicEditingSoftwareDetected,
                     Severity = match.Severity,
-                    Message = $"El archivo presenta metadatos del procesador '{match.MatchedName}'. Se recomienda revisión visual."
+                    Message = $"El archivo parece haber sido editado con {match.MatchedName}. Se recomienda revisarlo."
                 });
                 riskScore += match.ScoreIncrement;
             }
@@ -461,7 +462,7 @@ public class FileForensicsService : IFileForensicsService
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "El archivo PDF no pudo abrirse estructuralmente en PdfPig.");
-            failureMessage = "El archivo PDF está corrupto, cifrado o tiene una estructura inválida.";
+            failureMessage = "El archivo PDF está dañado o protegido con contraseña.";
             return false;
         }
     }
@@ -481,8 +482,8 @@ public class FileForensicsService : IFileForensicsService
             {
                 return ImageInspectionOutcome.Reject(
                     StatusCodes.Status400BadRequest,
-                    "IMAGE_DIMENSIONS_EXCEEDED",
-                    "Las dimensiones de la imagen exceden los límites permitidos para procesamiento seguro.");
+                    FeedbackCodes.ImageDimensionsExceeded,
+                    FeedbackMessages.Get(FeedbackCodes.ImageDimensionsExceeded).Message);
             }
         }
         catch (Exception ex)
@@ -490,8 +491,8 @@ public class FileForensicsService : IFileForensicsService
             _logger.LogWarning(ex, "No fue posible identificar las dimensiones de la imagen.");
             return ImageInspectionOutcome.Reject(
                 StatusCodes.Status400BadRequest,
-                "CORRUPT_FILE",
-                "La imagen está corrupta o no pudo decodificarse correctamente.");
+                FeedbackCodes.CorruptFile,
+                "La imagen está dañada y no pudo leerse.");
         }
 
         // 2. Extraer metadatos EXIF / XMP / IPTC
@@ -518,8 +519,8 @@ public class FileForensicsService : IFileForensicsService
             _logger.LogWarning(ex, "Error al decodificar píxeles de imagen para cálculo de pHash.");
             return ImageInspectionOutcome.Reject(
                 StatusCodes.Status400BadRequest,
-                "CORRUPT_FILE",
-                "No fue posible procesar los píxeles de la imagen adjunta.");
+                FeedbackCodes.CorruptFile,
+                "La imagen está dañada y no pudo procesarse.");
         }
     }
 

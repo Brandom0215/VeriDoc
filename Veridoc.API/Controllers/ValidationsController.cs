@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Veridoc.API.DTOs;
+using Veridoc.API.Feedback;
 using Veridoc.API.Services;
 
 namespace Veridoc.API.Controllers;
@@ -47,13 +48,9 @@ public class ValidationsController : ControllerBase
     {
         if (request is null)
         {
-            return BadRequest(new ApiErrorResponseDto
-            {
-                ErrorCode = "EMPTY_REQUEST_BODY",
-                Message = "El cuerpo de la solicitud no puede estar vacío.",
-                CorrelationId = HttpContext.TraceIdentifier,
-                TimestampUtc = DateTime.UtcNow
-            });
+            return BadRequest(ApiErrorFactory.Create(
+                FeedbackCodes.EmptyRequestBody,
+                HttpContext.TraceIdentifier));
         }
 
         ValidationResponseDto result = await _validationService.ValidateDocumentAsync(
@@ -126,6 +123,7 @@ public class ValidationsController : ControllerBase
     [ProducesResponseType(typeof(IReadOnlyList<ValidationHistoryItemDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status500InternalServerError)]
+    [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status503ServiceUnavailable)]
     public async Task<ActionResult<IReadOnlyList<ValidationHistoryItemDto>>> GetValidationHistory(
         [FromQuery] int limit = 20,
         CancellationToken cancellationToken = default)

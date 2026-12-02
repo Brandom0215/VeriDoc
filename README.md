@@ -13,25 +13,27 @@ VeriDoc/
 ├── Veridoc.API/                  # Servicio Backend Principal (ASP.NET Core Web API)
 │   ├── Controllers/              # Endpoints REST (HealthController, ValidationsController)
 │   ├── DTOs/                     # Contratos de entrada/salida y catálogo de metadatos
+│   ├── Feedback/                 # Códigos centralizados, mensajes sencillos y ApiErrorFactory
 │   ├── Models/                   # Entidades de persistencia para PostgreSQL (EF Core)
 │   ├── Services/                 # Orquestación de validación y auditoría (ValidationService)
 │   ├── Forensics/                # Seguridad en RAM, Magic Bytes, PDF activo y escáner malware
 │   ├── Extraction/               # Decodificación QR/MRZ TD1, cruce anti-alteración, PDF nativo y puertos OCR/DGI
 │   ├── Validators/               # Reglas por tipo documental (Cédula y Factura Comercial)
 │   ├── Data/                     # VeridocDbContext y DbInitializer (auto-seed del catálogo)
-│   ├── Middlewares/              # Manejo global de errores (500/413/415) y autenticación X-Api-Key (401)
+│   ├── Middlewares/              # Manejo global de errores (500/503/413/415) y autenticación X-Api-Key (401)
 │   └── Program.cs                # Configuración de DI, CORS, OpenAPI/Swagger y pipeline HTTP
-├── Veridoc.Tests/                # Suite de 91 pruebas automatizadas en xUnit
-├── Veridoc.DemoClient/           # Cliente web externo e independiente (HTML + CSS + JS/Fetch)
+├── Veridoc.Tests/                # Suite de 102 pruebas automatizadas en xUnit
+├── Veridoc.DemoClient/           # Cliente web externo e independiente (HTML + CSS + JS modular)
 │   ├── index.html
 │   ├── styles.css
-│   └── app.js
+│   └── js/                       # Módulos por responsabilidad (config, feedback/, api/, ui/, app.js)
 ├── documents/
 │   ├── Veridoc_Contexto.md                      # Contexto funcional, técnico y decisiones del MVP
 │   ├── Veridoc_Arquitectura_y_Diagramas.md      # Diagramas C4, Flujo y Modelo Entidad-Relación
 │   ├── Veridoc_ADR_y_Planificacion.md           # Decisiones de arquitectura (ADR), cronograma y riesgos
 │   ├── Veridoc_Matriz_Casos_De_Prueba.md        # Matriz detallada de pruebas automatizadas
-│   └── Veridoc_Guia_Pruebas_Seguridad_Archivos.md # Guía y comandos para probar la seguridad de archivos
+│   ├── Veridoc_Guia_Pruebas_Seguridad_Archivos.md # Guía y comandos para probar la seguridad de archivos
+│   └── Veridoc_Reglas_Codigo_y_Feedback.md      # Reglas de código optimizado y mensajes para el usuario
 └── Veridoc.slnx                            # Solución de Visual Studio
 ```
 
@@ -106,7 +108,7 @@ dotnet run --project Veridoc.API
 ### Paso 3: Usar el Cliente Externo de Demostración (`Veridoc.DemoClient`)
 Abra el archivo `Veridoc.DemoClient/index.html` directamente en cualquier navegador web (o mediante *Live Server*). El cliente se conecta vía HTTP/CORS a `http://localhost:5197` enviando su cabecera `X-Api-Key` configurada.
 
-### Paso 4: Ejecutar las Pruebas Automatizadas (91 casos en xUnit)
+### Paso 4: Ejecutar las Pruebas Automatizadas (102 casos en xUnit)
 ```powershell
 dotnet test Veridoc.slnx
 ```
