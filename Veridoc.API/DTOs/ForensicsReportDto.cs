@@ -64,4 +64,15 @@ public class ForensicsReportDto
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? MalwareScanProvider { get; set; }
+
+    /// <summary>
+    /// Indica si los datos estructurados del documento se extrajeron automáticamente desde el archivo adjunto.
+    /// </summary>
+    public bool AutoExtracted { get; set; }
+
+    /// <summary>
+    /// Fuente empleada para la extracción automática (por ejemplo, <c>LocalPdfTextExtractor</c> o proveedor OCR).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ExtractionSource { get; set; }
 }

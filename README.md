@@ -16,11 +16,12 @@ VeriDoc/
 │   ├── Models/                   # Entidades de persistencia para PostgreSQL (EF Core)
 │   ├── Services/                 # Orquestación de validación y auditoría (ValidationService)
 │   ├── Forensics/                # Seguridad en RAM, Magic Bytes, PDF activo y escáner malware
+│   ├── Extraction/               # Decodificación QR/MRZ TD1, cruce anti-alteración, PDF nativo y puertos OCR/DGI
 │   ├── Validators/               # Reglas por tipo documental (Cédula y Factura Comercial)
 │   ├── Data/                     # VeridocDbContext y DbInitializer (auto-seed del catálogo)
 │   ├── Middlewares/              # Manejo global de errores (500/413/415) y autenticación X-Api-Key (401)
 │   └── Program.cs                # Configuración de DI, CORS, OpenAPI/Swagger y pipeline HTTP
-├── Veridoc.Tests/                # Suite de 72 pruebas automatizadas en xUnit
+├── Veridoc.Tests/                # Suite de 91 pruebas automatizadas en xUnit
 ├── Veridoc.DemoClient/           # Cliente web externo e independiente (HTML + CSS + JS/Fetch)
 │   ├── index.html
 │   ├── styles.css
@@ -80,6 +81,8 @@ El endpoint `POST /api/validations/with-file` procesa archivos PDF e imágenes *
 - **Escaneo de malware (`IMalwareScannerService`):** Se ejecuta antes de abrir el archivo con `PdfPig` o `ImageSharp`. Incluye modo de demostración (`EicarDemo`) para detectar la firma inocua estándar **EICAR** y cliente TCP `INSTREAM` (`ClamAv`) configurable en `appsettings.json`.
 - **Inspección de contenido activo PDF (`PdfActiveContentInspector`):** Analiza diccionarios internos del PDF con `PdfPig` para bloquear acciones peligrosas (`/JavaScript`, `/JS`, `/Launch`, `/OpenAction`, `/AA`, `/EmbeddedFile`, `/RichMedia`) sin falsos positivos sobre texto normal.
 - **Forense y duplicidad (`FileForensicsService`):** Calcula `SHA-256`, `pHash` (distancia de Hamming $\le 5$) y revisa metadatos `EXIF/XMP/PDF` para generar alertas (`Warnings`) y `RiskScore`.
+- **Decodificación QR / MRZ y cruce anti-alteración (`Extraction/`):** Decodifica códigos QR SFEP y reverso de cédula (`ZXing.Net.Bindings.ImageSharp.V3`), valida dígitos de control **MRZ TD1 (ICAO 9303)** y contrasta los datos contra los declarados (`QR_DATA_MISMATCH`, `IDENTITY_CROSSCHECK_MISMATCH`, `INVALID_MRZ_CHECKSUM`).
+- **Extracción automática PDF nativo y puertos externos (`LocalPdfTextExtractor`, `IOcrExtractionProvider`, `IDgiVerificationClient`):** Permite subir facturas electrónicas PDF nativas sin captura manual (`extractedDocument` solo en respuesta HTTP, nunca persistido por Ley 81) y deja listos los puertos desacoplados para OCR Cloud y PAC autorizado.
 
 > Para ver el paso a paso y el comando de generación de archivos de prueba inocuos, consulte [documents/Veridoc_Guia_Pruebas_Seguridad_Archivos.md](documents/Veridoc_Guia_Pruebas_Seguridad_Archivos.md).
 
@@ -103,7 +106,7 @@ dotnet run --project Veridoc.API
 ### Paso 3: Usar el Cliente Externo de Demostración (`Veridoc.DemoClient`)
 Abra el archivo `Veridoc.DemoClient/index.html` directamente en cualquier navegador web (o mediante *Live Server*). El cliente se conecta vía HTTP/CORS a `http://localhost:5197` enviando su cabecera `X-Api-Key` configurada.
 
-### Paso 4: Ejecutar las Pruebas Automatizadas (72 casos en xUnit)
+### Paso 4: Ejecutar las Pruebas Automatizadas (91 casos en xUnit)
 ```powershell
 dotnet test Veridoc.slnx
 ```

@@ -114,6 +114,9 @@ if (builder.Configuration.GetValue("MalwareScanning:Enabled", true))
 builder.Services.AddScoped<IFileForensicsService, FileForensicsService>();
 builder.Services.AddSingleton<IQrAndMrzExtractorService, QrAndMrzExtractorService>();
 builder.Services.AddSingleton<ICrossCheckService, CrossCheckService>();
+builder.Services.AddSingleton<ILocalPdfTextExtractor, LocalPdfTextExtractor>();
+builder.Services.AddSingleton<IOcrExtractionProvider, NullOcrExtractionProvider>();
+builder.Services.AddSingleton<IDgiVerificationClient, NullDgiVerificationClient>();
 builder.Services.AddSingleton<IDocumentValidator, CedulaIdentidadValidator>();
 builder.Services.AddSingleton<IDocumentValidator, FacturaComercialValidator>();
 builder.Services.AddScoped<IValidationService, ValidationService>();

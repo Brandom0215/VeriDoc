@@ -2,8 +2,8 @@
 
 **Proyecto de pruebas:** `Veridoc.Tests` (xUnit v2.9.3 sobre .NET 10.0)\
 **Comando de verificación:** `dotnet test Veridoc.slnx`\
-**Estado v1.0 + Fase 1 (Ejecutado):** **61 ejecuciones xUnit (Casos `#01` a `#51`) | 61 exitosas ($100\%$ de acierto) | Tiempo total: `157 ms`.**\
-**Estado v2.0 Fases 2–4 (Planificado):** **14 casos pendientes** (casos `#52` a `#65`) cubriendo Capa Forense de Archivos, QR/MRZ, Extracción PDF y nueva UI de Carga.
+**Estado v2.0 Completo (Fases 1–4 Ejecutadas):** **91 ejecuciones xUnit (Casos `#01` a `#64` + pruebas de seguridad y borde) | 91 exitosas ($100\%$ de acierto).**  
+**Checklist manual de interfaz:** Caso `#65` (verificación visual end-to-end en `Veridoc.DemoClient`).
 
 ---
 
@@ -92,22 +92,22 @@
 
 | # | Caso de Prueba Planificado | Fase | Escenario / Entrada Ficticia | Resultado Esperado | Estado |
 | :-: | :--- | :-: | :--- | :--- | :-: |
-| 52 | `FileUpload_RejectsFakePdfWithInvalidMagicBytes` | Fase 2 | Archivo `.pdf` cuyos primeros bytes son texto plano o `MZ` (ejecutable) | `HTTP 415` / `400` (`UNSUPPORTED_FILE_SIGNATURE`) sin invocar parser PDF | PENDIENTE |
-| 53 | `FileUpload_RejectsOversizedFileOver10Mb` | Fase 2 | Solicitud `multipart/form-data` con archivo de `11 MB` | `HTTP 413 Payload Too Large` controlado | PENDIENTE |
-| 54 | `FileForensics_DuplicateExactSha256Blocked` | Fase 2 | Subir exactamente el mismo PDF/PNG dos veces a `/api/validations/with-file` | Segunda carga detecta `FILE_SHA256` existente y reporta `DUPLICATE_EXACT_FILE` | PENDIENTE |
-| 55 | `FileForensics_DetectsPhotoshopInExifMetadata` | Fase 2 | Imagen JPEG ficticia con tag EXIF `Software: Adobe Photoshop` en una cédula | `Warnings` contiene `FORENSIC_EDITING_SOFTWARE_DETECTED`, `riskLevel = "High"` | PENDIENTE |
-| 56 | `FileForensics_DetectsILovePdfAsMediumWarning` | Fase 2 | PDF ficticio válido con `Producer: iLovePDF` | `isValid = true` (sin falso positivo duro), `Warnings` con alerta y `riskLevel = "Medium"` | PENDIENTE |
-| 57 | `FileForensics_DetectsVisualDuplicateViaPHash` | Fase 2 | Misma imagen recomprimida/renombrada (distinto SHA-256, distancia Hamming $\le 5$) | Reporta `DUPLICATE_VISUAL_DOCUMENT` sin depender del nombre de archivo | PENDIENTE |
-| 58 | `FileForensics_CleanOriginalPdfLowRisk` | Fase 2 | PDF fiscal limpio generado sin software de edición ni duplicados previos | `isValid = true`, `riskLevel = "Low"`, `riskScore = 0`, archivo no persiste en disco | PENDIENTE |
+| 52 | `FileUpload_RejectsFakePdfWithInvalidMagicBytes` | Fase 2 | Archivo `.pdf` cuyos primeros bytes son texto plano o `MZ` (ejecutable) | `HTTP 415` / `400` (`UNSUPPORTED_FILE_SIGNATURE`) sin invocar parser PDF | PASS |
+| 53 | `FileUpload_RejectsOversizedFileOver10Mb` | Fase 2 | Solicitud `multipart/form-data` con archivo de `11 MB` | `HTTP 413 Payload Too Large` controlado | PASS |
+| 54 | `FileForensics_DuplicateExactSha256Blocked` | Fase 2 | Subir exactamente el mismo PDF/PNG dos veces a `/api/validations/with-file` | Segunda carga detecta `FILE_SHA256` existente y reporta `DUPLICATE_EXACT_FILE` | PASS |
+| 55 | `FileForensics_DetectsPhotoshopInExifMetadata` | Fase 2 | Imagen JPEG ficticia con tag EXIF `Software: Adobe Photoshop` en una cédula | `Warnings` contiene `FORENSIC_EDITING_SOFTWARE_DETECTED`, `riskLevel = "High"` | PASS |
+| 56 | `FileForensics_DetectsILovePdfAsMediumWarning` | Fase 2 | PDF ficticio válido con `Producer: iLovePDF` | `isValid = true` (sin falso positivo duro), `Warnings` con alerta y `riskLevel = "Medium"` | PASS |
+| 57 | `FileForensics_DetectsVisualDuplicateViaPHash` | Fase 2 | Misma imagen recomprimida/renombrada (distinto SHA-256, distancia Hamming $\le 5$) | Reporta `DUPLICATE_VISUAL_DOCUMENT` sin depender del nombre de archivo | PASS |
+| 58 | `FileForensics_CleanOriginalPdfLowRisk` | Fase 2 | PDF fiscal limpio generado sin software de edición ni duplicados previos | `isValid = true`, `riskLevel = "Low"`, `riskScore = 0`, archivo no persiste en disco | PASS |
 
 ### 4.3. Fase 3 y Fase 4 — Decodificación QR/MRZ, Cruce Anti-Alteración y Extracción PDF
 
 | # | Caso de Prueba Planificado | Fase | Escenario / Entrada Ficticia | Resultado Esperado | Estado |
 | :-: | :--- | :-: | :--- | :--- | :-: |
-| 59 | `QrExtractor_ValidDgiSfepQrMatchesInvoice` | Fase 3 | Imagen/PDF con QR oficial SFEP cuyo `chFE` coincide con los campos de la factura | `forensics.qrDecoded = true`, `crossCheckMatched = true`, `isValid = true` | PENDIENTE |
-| 60 | `QrExtractor_AlteredInvoiceFailsCrossCheck` | Fase 3 | Total o RUC declarado difiere de los datos embebidos en el QR/CUFE del PDF | Error `QR_DATA_MISMATCH` (`isValid = false`, `riskLevel = "High"`) | PENDIENTE |
-| 61 | `MrzParser_ValidTd1IcaoChecksumsMatchCedula` | Fase 3 | 3 líneas MRZ TD1 válidas con dígitos de control correctos coincidiendo con frente | `forensics.mrzDecoded = true`, `crossCheckMatched = true`, `isValid = true` | PENDIENTE |
-| 62 | `MrzParser_AlteredFrontNameMismatchWithBack` | Fase 3 | Nombre o cédula del frente no coincide con el QR/MRZ del reverso | Error `IDENTITY_CROSSCHECK_MISMATCH` (`isValid = false`, `riskLevel = "High"`) | PENDIENTE |
-| 63 | `MrzParser_InvalidIcaoCheckDigitDetected` | Fase 3 | Línea MRZ con fecha o número alterado cuyo dígito verificador ICAO no cuadra | Error `INVALID_MRZ_CHECKSUM` | PENDIENTE |
-| 64 | `LocalPdfTextExtractor_ExtractsFieldsFromNativePdf` | Fase 4 | Factura electrónica PDF nativa con texto seleccionable (sin JSON manual) | Extrae `numeroFactura`, `rucEmisor`, `cufe`, `subtotal`, `itbms`, `total` y valida | PENDIENTE |
-| 65 | `DemoClient_UploadFlowEndToEndManualChecklist` | Fase 2–3 | Carga Drag & Drop (PDF factura y Anverso/Reverso cédula) en `Veridoc.DemoClient` | Muestra vista previa, `RiskScore`, `SHA-256`, alertas forenses y tabla de errores | PENDIENTE |
+| 59 | `QrExtractor_ValidDgiSfepQrMatchesInvoice` | Fase 3 | Imagen/PDF con QR oficial SFEP cuyo `chFE` coincide con los campos de la factura | `forensics.qrDecoded = true`, `crossCheckMatched = true`, `isValid = true` | PASS |
+| 60 | `QrExtractor_AlteredInvoiceFailsCrossCheck` | Fase 3 | Total o RUC declarado difiere de los datos embebidos en el QR/CUFE del PDF | Error `QR_DATA_MISMATCH` (`isValid = false`, `riskLevel = "High"`) | PASS |
+| 61 | `MrzParser_ValidTd1IcaoChecksumsMatchCedula` | Fase 3 | 3 líneas MRZ TD1 válidas con dígitos de control correctos coincidiendo con frente | `forensics.mrzDecoded = true`, `crossCheckMatched = true`, `isValid = true` | PASS |
+| 62 | `MrzParser_AlteredFrontNameMismatchWithBack` | Fase 3 | Nombre o cédula del frente no coincide con el QR/MRZ del reverso | Error `IDENTITY_CROSSCHECK_MISMATCH` (`isValid = false`, `riskLevel = "High"`) | PASS |
+| 63 | `MrzParser_InvalidIcaoCheckDigitDetected` | Fase 3 | Línea MRZ con fecha o número alterado cuyo dígito verificador ICAO no cuadra | Error `INVALID_MRZ_CHECKSUM` | PASS |
+| 64 | `LocalPdfTextExtractor_ExtractsFieldsFromNativePdf` | Fase 4 | Factura electrónica PDF nativa con texto seleccionable (sin JSON manual) | Extrae `numeroFactura`, `rucEmisor`, `cufe`, `subtotal`, `itbms`, `total` y valida | PASS |
+| 65 | `DemoClient_UploadFlowEndToEndManualChecklist` | Fase 2–4 | Carga Drag & Drop (PDF factura y Anverso/Reverso cédula) en `Veridoc.DemoClient` | Muestra vista previa, autocompletado PDF, `RiskScore`, `SHA-256`, alertas forenses y tabla de errores | MANUAL |

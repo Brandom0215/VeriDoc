@@ -256,6 +256,27 @@ function switchEditMode(mode) {
     rawJsonContainer.classList.toggle("hidden", isForm);
 }
 
+function applyExtractedDocumentToForm(extractedDoc) {
+    const fields = DOCUMENT_SCHEMAS[currentDocType] || [];
+    let updatedAny = false;
+
+    fields.forEach((field) => {
+        if (!Object.prototype.hasOwnProperty.call(extractedDoc, field.name)) return;
+        const val = extractedDoc[field.name];
+        if (val === null || val === undefined || val === "") return;
+
+        const inputEl = document.getElementById(`field_${field.name}`);
+        if (inputEl) {
+            inputEl.value = String(val);
+            updatedAny = true;
+        }
+    });
+
+    if (updatedAny) {
+        syncFormToRawJson();
+    }
+}
+
 function clearFieldErrorHighlights() {
     dynamicFormContainer.querySelectorAll("input").forEach((inp) => inp.classList.remove("input-invalid"));
 }
@@ -555,6 +576,11 @@ function renderApiResponse(statusCode, correlationId, elapsedMs, data) {
             verdictBadge.textContent = "Rechazado";
             resultTitle.textContent = "Documento no válido";
             resultDesc.textContent = `Se detectaron ${errors.length} incumplimiento(s) en la evaluación.`;
+        }
+
+        // Si el backend extrajo campos automáticamente desde PDF nativo, autocompletar formulario
+        if (data.extractedDocument && typeof data.extractedDocument === "object") {
+            applyExtractedDocumentToForm(data.extractedDocument);
         }
 
         // Renderizar bloque forense v2.0 solo si el servidor lo envía

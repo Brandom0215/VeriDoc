@@ -33,6 +33,9 @@ public class ValidationService : IValidationService
     private readonly IFileForensicsService _fileForensicsService;
     private readonly IQrAndMrzExtractorService _qrAndMrzExtractorService;
     private readonly ICrossCheckService _crossCheckService;
+    private readonly ILocalPdfTextExtractor _localPdfTextExtractor;
+    private readonly IOcrExtractionProvider _ocrExtractionProvider;
+    private readonly IDgiVerificationClient _dgiVerificationClient;
     private readonly bool _requirePersistence;
 
     /// <summary>
@@ -47,6 +50,9 @@ public class ValidationService : IValidationService
     /// <param name="fileForensicsService">Servicio opcional de análisis forense en RAM para archivos PDF e imágenes.</param>
     /// <param name="qrAndMrzExtractorService">Servicio opcional de decodificación QR y MRZ TD1 en memoria.</param>
     /// <param name="crossCheckService">Servicio opcional de cruce anti-alteración contra los datos declarados.</param>
+    /// <param name="localPdfTextExtractor">Extractor opcional de texto seleccionable para facturas PDF nativas (Fase 4).</param>
+    /// <param name="ocrExtractionProvider">Proveedor opcional de OCR Cloud para documentos escaneados (Fase 4).</param>
+    /// <param name="dgiVerificationClient">Cliente opcional para verificación futura de CUFE vía PAC autorizado (Fase 4).</param>
     public ValidationService(
         IEnumerable<IDocumentValidator> validators,
         ILogger<ValidationService> logger,
@@ -56,7 +62,10 @@ public class ValidationService : IValidationService
         IDocumentFingerprintStore? fingerprintStore = null,
         IFileForensicsService? fileForensicsService = null,
         IQrAndMrzExtractorService? qrAndMrzExtractorService = null,
-        ICrossCheckService? crossCheckService = null)
+        ICrossCheckService? crossCheckService = null,
+        ILocalPdfTextExtractor? localPdfTextExtractor = null,
+        IOcrExtractionProvider? ocrExtractionProvider = null,
+        IDgiVerificationClient? dgiVerificationClient = null)
     {
         _validatorsByType = validators.ToDictionary(
             v => v.DocumentType,
@@ -74,6 +83,10 @@ public class ValidationService : IValidationService
         _qrAndMrzExtractorService = qrAndMrzExtractorService ?? new QrAndMrzExtractorService(
             NullLogger<QrAndMrzExtractorService>.Instance);
         _crossCheckService = crossCheckService ?? new CrossCheckService();
+        _localPdfTextExtractor = localPdfTextExtractor ?? new LocalPdfTextExtractor(
+            NullLogger<LocalPdfTextExtractor>.Instance);
+        _ocrExtractionProvider = ocrExtractionProvider ?? new NullOcrExtractionProvider();
+        _dgiVerificationClient = dgiVerificationClient ?? new NullDgiVerificationClient();
 
         // Si RequirePersistence es true (valor por defecto cuando se inyecta un DbContext en pruebas de persistencia),
         // un fallo de conexión a PostgreSQL lanzará excepción para devolver HTTP 500 controlado.
@@ -266,6 +279,54 @@ public class ValidationService : IValidationService
         var warnings = new List<ValidationWarningDto>(forensicsResult.Warnings);
         int riskScore = forensicsResult.RiskScore;
         FingerprintCandidate? businessFingerprint = null;
+        Dictionary<string, object?>? extractedDocumentForResponse = null;
+
+        // Fase 4: Extracción automática en RAM cuando el cliente no envía datos manuales (PDF nativo u OCR)
+        if (!forensicsResult.HasSecurityBlock &&
+            forensicsResult.PrimaryBuffer is not null &&
+            IsEmptyDocumentObject(parsedDocument))
+        {
+            if (string.Equals(validator.DocumentType, "factura_comercial", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(forensicsResult.PrimaryBuffer.MimeType, "application/pdf", StringComparison.OrdinalIgnoreCase))
+            {
+                PdfTextExtractionResult pdfExtraction = _localPdfTextExtractor.ExtractInvoiceFields(forensicsResult.PrimaryBuffer);
+                if (pdfExtraction.Success && pdfExtraction.DocumentElement.HasValue)
+                {
+                    parsedDocument = pdfExtraction.DocumentElement.Value;
+                    hasMissingDocumentNode = false;
+                    extractedDocumentForResponse = pdfExtraction.Fields;
+                    forensicsResult.Report.AutoExtracted = true;
+                    forensicsResult.Report.ExtractionSource = "LocalPdfTextExtractor";
+                }
+                else if (!pdfExtraction.HasSelectableText && !_ocrExtractionProvider.IsConfigured)
+                {
+                    warnings.Add(new ValidationWarningDto
+                    {
+                        Field = "file.text",
+                        Code = "PDF_NO_SELECTABLE_TEXT",
+                        Severity = "Info",
+                        Message = "El PDF no contiene texto seleccionable (posible escaneo) y no hay un proveedor OCR externo configurado."
+                    });
+                }
+            }
+
+            if (extractedDocumentForResponse is null && _ocrExtractionProvider.IsConfigured)
+            {
+                OcrExtractionResult ocrResult = await _ocrExtractionProvider.ExtractFieldsAsync(
+                    validator.DocumentType,
+                    forensicsResult.PrimaryBuffer,
+                    cancellationToken);
+
+                if (ocrResult.Success && ocrResult.DocumentElement.HasValue)
+                {
+                    parsedDocument = ocrResult.DocumentElement.Value;
+                    hasMissingDocumentNode = false;
+                    extractedDocumentForResponse = ocrResult.Fields;
+                    forensicsResult.Report.AutoExtracted = true;
+                    forensicsResult.Report.ExtractionSource = ocrResult.ProviderName;
+                }
+            }
+        }
 
         if (parsedDocument.HasValue)
         {
@@ -281,7 +342,7 @@ public class ValidationService : IValidationService
             {
                 Field = "document",
                 Code = "REQUIRED_FIELD",
-                Message = "El campo 'documentJson' es obligatorio y debe contener los datos estructurados del documento."
+                Message = "El campo 'documentJson' es obligatorio o debe adjuntarse un PDF nativo con texto seleccionable."
             });
         }
 
@@ -309,6 +370,26 @@ public class ValidationService : IValidationService
             forensicsResult.Report.QrDecoded = extraction.QrDecoded;
             forensicsResult.Report.MrzDecoded = extraction.MrzDecoded;
             forensicsResult.Report.CrossCheckMatched = crossCheck.CrossCheckMatched;
+
+            // Puerto futuro PAC/DGI: solo consulta si hay integración configurada explícitamente
+            if (_dgiVerificationClient.IsConfigured &&
+                string.Equals(validator.DocumentType, "factura_comercial", StringComparison.OrdinalIgnoreCase) &&
+                parsedDocument.HasValue &&
+                JsonElementHelper.TryGetNonEmptyString(parsedDocument.Value, "cufe", out string? cufeToVerify, out _) &&
+                PanamaCufeValidator.IsValidCufe(cufeToVerify))
+            {
+                DgiVerificationResult dgiResult = await _dgiVerificationClient.VerifyCufeAsync(cufeToVerify!, cancellationToken);
+                if (dgiResult.Status == DgiVerificationStatus.NotFound)
+                {
+                    errors.Add(new ValidationErrorDto
+                    {
+                        Field = "cufe",
+                        Code = "DGI_CUFE_NOT_FOUND",
+                        Message = "El PAC autorizado reportó que el CUFE no se encuentra registrado o fue anulado."
+                    });
+                    riskScore = Math.Clamp(riskScore + 60, 0, 100);
+                }
+            }
         }
 
         string riskLevel = ResolveRiskLevel(riskScore);
@@ -316,11 +397,12 @@ public class ValidationService : IValidationService
         DateTime nowUtc = DateTime.UtcNow;
 
         _logger.LogInformation(
-            "Validación con archivo completada para tipo '{DocumentType}'. IsValid={IsValid}, RiskLevel={RiskLevel}, RiskScore={RiskScore}, QrDecoded={QrDecoded}, MrzDecoded={MrzDecoded}, Errores={ErrorCount}, Advertencias={WarningCount}, CorrelationId={CorrelationId}",
+            "Validación con archivo completada para tipo '{DocumentType}'. IsValid={IsValid}, RiskLevel={RiskLevel}, RiskScore={RiskScore}, AutoExtracted={AutoExtracted}, QrDecoded={QrDecoded}, MrzDecoded={MrzDecoded}, Errores={ErrorCount}, Advertencias={WarningCount}, CorrelationId={CorrelationId}",
             validator.DocumentType,
             isValid,
             riskLevel,
             riskScore,
+            forensicsResult.Report.AutoExtracted,
             forensicsResult.Report.QrDecoded,
             forensicsResult.Report.MrzDecoded,
             errors.Count,
@@ -335,6 +417,7 @@ public class ValidationService : IValidationService
             RiskLevel = riskLevel,
             RiskScore = riskScore,
             Forensics = forensicsResult.Report,
+            ExtractedDocument = extractedDocumentForResponse,
             Errors = errors,
             Warnings = warnings
         };
@@ -795,6 +878,32 @@ public class ValidationService : IValidationService
                 throw;
             }
         }
+    }
+
+    private static bool IsEmptyDocumentObject(JsonElement? element)
+    {
+        if (!element.HasValue || element.Value.ValueKind != JsonValueKind.Object)
+        {
+            return true;
+        }
+
+        foreach (JsonProperty prop in element.Value.EnumerateObject())
+        {
+            JsonElement val = prop.Value;
+            bool hasContent = val.ValueKind switch
+            {
+                JsonValueKind.Null or JsonValueKind.Undefined => false,
+                JsonValueKind.String => !string.IsNullOrWhiteSpace(val.GetString()),
+                _ => true
+            };
+
+            if (hasContent)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static string ResolveRiskLevel(int score) => score switch
