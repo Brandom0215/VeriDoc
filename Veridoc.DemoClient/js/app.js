@@ -99,6 +99,7 @@
 
     function selectDocumentType(docType, initialData = {}) {
         state.docType = docType;
+        state.preservedQrUrl = initialData && typeof initialData.qrUrl === "string" ? initialData.qrUrl : "";
         VeriDoc.uploadUi.showFileError("");
 
         document.querySelectorAll(".seg-btn").forEach((btn) => {
@@ -165,10 +166,18 @@
             if (!inputEl) return;
 
             const rawVal = inputEl.value;
+            // Omite campos opcionales vacíos para mantener un payload limpio
+            if (field.optional && rawVal.trim() === "") return;
+
             docObj[field.name] = field.type === "number"
                 ? (rawVal === "" ? null : Number(rawVal))
                 : rawVal;
         });
+
+        // Conserva qrUrl si fue cargado desde un ejemplo o editor avanzado
+        if (state.preservedQrUrl && state.docType === "factura_comercial") {
+            docObj.qrUrl = state.preservedQrUrl;
+        }
 
         dom.rawJsonText.value = JSON.stringify({ documentType: state.docType, document: docObj }, null, 2);
     }
@@ -262,7 +271,8 @@
             VeriDoc.resultsUi.renderOutcome(result, {
                 onRetry: sendValidation,
                 onOpenSettings: openSettings,
-                onExtractedDocument: applyExtractedDocument
+                onExtractedDocument: applyExtractedDocument,
+                declaredQrUrl: state.preservedQrUrl
             });
         } finally {
             dom.btnValidate.disabled = false;
@@ -305,6 +315,7 @@
         });
 
         document.getElementById("btnClearForm").addEventListener("click", () => {
+            state.preservedQrUrl = "";
             VeriDoc.resultsUi.clearFieldErrors(dom.dynamicForm);
             VeriDoc.uploadUi.clearAll();
             renderFormFields(state.docType, {});

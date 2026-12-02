@@ -103,12 +103,38 @@
         tbody.appendChild(fragment);
     }
 
-    function renderForensics(riskLevel, riskScore, forensics) {
+    // Verifica que la URL pertenezca por HTTPS al portal oficial de la DGI antes de habilitar enlace externo
+    function getSafeOfficialDgiUrl(rawUrl) {
+        if (!rawUrl || typeof rawUrl !== "string") return "";
+        try {
+            const parsed = new URL(rawUrl.trim());
+            if (parsed.protocol !== "https:") return "";
+            if (parsed.hostname.toLowerCase() !== "dgi-fep.mef.gob.pa") return "";
+            return parsed.toString();
+        } catch {
+            return "";
+        }
+    }
+
+    function formatMalwareStatus(status) {
+        if (!status) return "No aplica";
+        const normalized = String(status).toLowerCase();
+        if (normalized === "clean") return "Archivo seguro";
+        if (normalized === "malicious") return "Bloqueado por seguridad";
+        if (normalized === "skipped") return "Revisión omitida";
+        return "Revisado";
+    }
+
+    function renderForensics(riskLevel, riskScore, forensics, officialDgiUrl) {
         const card = document.getElementById("forensicsCard");
         const badge = document.getElementById("riskBadge");
         const bar = document.getElementById("riskBarFill");
         const softwareEl = document.getElementById("forensicSoftware");
         const crossEl = document.getElementById("forensicCrossCheck");
+        const securityEl = document.getElementById("forensicSecurity");
+        const autoExtractEl = document.getElementById("forensicAutoExtract");
+        const dgiRow = document.getElementById("dgiVerifyRow");
+        const dgiBtn = document.getElementById("btnVerifyDgi");
 
         const score = typeof riskScore === "number" ? Math.max(0, Math.min(100, riskScore)) : 0;
         const level = (riskLevel || "Low").toLowerCase();
@@ -130,6 +156,19 @@
             crossEl.textContent = "No aplica";
         }
 
+        securityEl.textContent = formatMalwareStatus(forensics && forensics.malwareScanStatus);
+        autoExtractEl.textContent = forensics && forensics.autoExtracted
+            ? "Datos leídos del PDF"
+            : "Ingreso manual";
+
+        if (officialDgiUrl) {
+            dgiBtn.href = officialDgiUrl;
+            dgiRow.classList.remove("hidden");
+        } else {
+            dgiBtn.href = "#";
+            dgiRow.classList.add("hidden");
+        }
+
         card.classList.remove("hidden");
     }
 
@@ -137,10 +176,22 @@
         const refEl = document.getElementById("correlationIdText");
         const jsonEl = document.getElementById("responseJsonViewer");
         const copyBtn = document.getElementById("btnCopyReference");
+        const shaRow = document.getElementById("forensicSha256Row");
+        const shaText = document.getElementById("forensicSha256Text");
 
         const refId = apiResult.correlationId || "";
         refEl.textContent = refId || "Sin referencia";
         copyBtn.classList.toggle("hidden", !refId);
+
+        const sha256 = apiResult.data && apiResult.data.forensics && apiResult.data.forensics.fileSha256;
+        if (sha256) {
+            shaText.textContent = sha256;
+            shaRow.classList.remove("hidden");
+        } else {
+            shaText.textContent = "—";
+            shaRow.classList.add("hidden");
+        }
+
         jsonEl.textContent = JSON.stringify(apiResult.data || {}, null, 2);
     }
 
@@ -183,8 +234,11 @@
                 }
             }
 
-            if (data.forensics || typeof data.riskScore === "number") {
-                renderForensics(data.riskLevel, data.riskScore, data.forensics);
+            const extractedQr = data.extractedDocument && data.extractedDocument.qrUrl;
+            const officialDgiUrl = getSafeOfficialDgiUrl(extractedQr || hooks.declaredQrUrl);
+
+            if (data.forensics || typeof data.riskScore === "number" || officialDgiUrl) {
+                renderForensics(data.riskLevel, data.riskScore, data.forensics, officialDgiUrl);
             }
 
             if (errors.length > 0) {
