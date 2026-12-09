@@ -1,11 +1,8 @@
 using System.Numerics;
 using System.Text;
-using CoenM.ImageHash;
-using CoenM.ImageHash.HashAlgorithms;
 using MetadataExtractor;
 using Microsoft.AspNetCore.Http;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
+using SkiaSharp;
 using UglyToad.PdfPig;
 using Veridoc.API.Data;
 using Veridoc.API.DTOs;
@@ -52,7 +49,6 @@ public class FileForensicsService : IFileForensicsService
     private readonly string[] _highRiskSoftware;
     private readonly string[] _mediumRiskSoftware;
     private readonly bool _failClosedOnScannerError;
-    private readonly PerceptualHash _perceptualHash = new();
 
     /// <summary>
     /// Inicializa una nueva instancia de <see cref="FileForensicsService"/>.
@@ -371,7 +367,7 @@ public class FileForensicsService : IFileForensicsService
         }
         else
         {
-            ImageInspectionOutcome imgOutcome = await InspectImageInRamAsync(fileBytes, cancellationToken);
+            ImageInspectionOutcome imgOutcome = InspectImageInRam(fileBytes);
             if (imgOutcome.RejectionStatusCode.HasValue)
             {
                 return SingleFileOutcome.Reject(
@@ -583,14 +579,22 @@ public class FileForensicsService : IFileForensicsService
         }
     }
 
-    private async Task<ImageInspectionOutcome> InspectImageInRamAsync(byte[] imageBytes, CancellationToken cancellationToken)
+    private ImageInspectionOutcome InspectImageInRam(byte[] imageBytes)
     {
-        // 1. Verificar dimensiones antes de decodificar píxeles (protección contra bombas de descompresión)
+        // 1. Verificar dimensiones en cabecera antes de decodificar píxeles (protección contra bombas de descompresión)
         try
         {
-            await using var identifyStream = new MemoryStream(imageBytes, writable: false);
-            ImageInfo info = await Image.IdentifyAsync(identifyStream, cancellationToken);
+            using var headerStream = new MemoryStream(imageBytes, writable: false);
+            using SKCodec? codec = SKCodec.Create(headerStream);
+            if (codec is null)
+            {
+                return ImageInspectionOutcome.Reject(
+                    StatusCodes.Status400BadRequest,
+                    FeedbackCodes.CorruptFile,
+                    "La imagen está dañada y no pudo leerse.");
+            }
 
+            SKImageInfo info = codec.Info;
             long totalPixels = (long)info.Width * info.Height;
             if (info.Width <= 0 || info.Height <= 0 ||
                 info.Width > MaxImageDimension || info.Height > MaxImageDimension ||
@@ -617,9 +621,16 @@ public class FileForensicsService : IFileForensicsService
         // 3. Calcular pHash de 64 bits en memoria
         try
         {
-            await using var hashStream = new MemoryStream(imageBytes, writable: false);
-            using Image<Rgba32> image = await Image.LoadAsync<Rgba32>(hashStream, cancellationToken);
-            ulong hash = _perceptualHash.Hash(image);
+            using SKBitmap? bitmap = SKBitmap.Decode(imageBytes);
+            if (bitmap is null)
+            {
+                return ImageInspectionOutcome.Reject(
+                    StatusCodes.Status400BadRequest,
+                    FeedbackCodes.CorruptFile,
+                    "La imagen está dañada y no pudo procesarse.");
+            }
+
+            ulong hash = PerceptualHashCalculator.Compute64BitHash(bitmap);
             string hashHex = hash.ToString("x16");
             long hashBits = unchecked((long)hash);
 

@@ -3,9 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.Processing;
+using SkiaSharp;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Content;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
@@ -386,10 +384,13 @@ public sealed partial class DocumentRelevanceInspector : IDocumentRelevanceInspe
 
         try
         {
-            using var ms = new MemoryStream(imageBytes, writable: false);
-            using Image<Rgba32> image = Image.Load<Rgba32>(ms);
+            using SKBitmap? decoded = SKBitmap.Decode(imageBytes);
+            if (decoded is null)
+            {
+                return null;
+            }
 
-            if (image.Width < MinReadableImageWidth || image.Height < MinReadableImageHeight)
+            if (decoded.Width < MinReadableImageWidth || decoded.Height < MinReadableImageHeight)
             {
                 return new ValidationErrorDto
                 {
@@ -401,7 +402,7 @@ public sealed partial class DocumentRelevanceInspector : IDocumentRelevanceInspe
                 };
             }
 
-            double aspectRatio = (double)image.Width / image.Height;
+            double aspectRatio = (double)decoded.Width / decoded.Height;
             if ((isInvoice && (aspectRatio < 0.22 || aspectRatio > 2.40)) ||
                 (!isInvoice && (aspectRatio < 0.40 || aspectRatio > 2.60)))
             {
@@ -416,45 +417,61 @@ public sealed partial class DocumentRelevanceInspector : IDocumentRelevanceInspe
             }
 
             // Redimensionar copia en RAM para análisis visual determinista rápido (<15 ms)
-            int targetW = image.Width;
-            int targetH = image.Height;
-            int maxDim = Math.Max(targetW, targetH);
+            SKBitmap working = decoded;
+            SKBitmap? resizedOwner = null;
+            int maxDim = Math.Max(decoded.Width, decoded.Height);
             if (maxDim > AnalysisMaxDimension)
             {
                 double scale = (double)AnalysisMaxDimension / maxDim;
-                targetW = Math.Max(64, (int)Math.Round(targetW * scale));
-                targetH = Math.Max(64, (int)Math.Round(targetH * scale));
-                image.Mutate(ctx => ctx.Resize(targetW, targetH));
-            }
-
-            // Evaluar imagen completa y recorte central (65%) para tolerar documentos fotografiados sobre una mesa
-            VisualMetrics fullMetrics = ComputeVisualMetrics(image, 0, 0, image.Width, image.Height, isInvoice);
-            int marginX = (int)(image.Width * 0.175);
-            int marginY = (int)(image.Height * 0.175);
-            VisualMetrics centerMetrics = ComputeVisualMetrics(
-                image,
-                marginX,
-                marginY,
-                Math.Max(32, image.Width - (marginX * 2)),
-                Math.Max(32, image.Height - (marginY * 2)),
-                isInvoice);
-
-            bool looksLikeDocument = MatchesDocumentProfile(fullMetrics, isInvoice) ||
-                                     MatchesDocumentProfile(centerMetrics, isInvoice);
-
-            if (!looksLikeDocument)
-            {
-                return new ValidationErrorDto
+                int targetW = Math.Max(64, (int)Math.Round(decoded.Width * scale));
+                int targetH = Math.Max(64, (int)Math.Round(decoded.Height * scale));
+                var targetInfo = new SKImageInfo(targetW, targetH, SKColorType.Bgra8888, SKAlphaType.Premul);
+                resizedOwner = decoded.Resize(targetInfo, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None));
+                if (resizedOwner is not null)
                 {
-                    Field = $"{fieldName}.content",
-                    Code = FeedbackCodes.UnrelatedDocumentContent,
-                    Message = isInvoice
-                        ? "La imagen adjunta no parece corresponder a una factura comercial. Sube una foto o escaneo legible de la factura."
-                        : "La imagen adjunta no parece corresponder a una cédula de identidad. Sube una foto o escaneo legible del documento."
-                };
+                    working = resizedOwner;
+                }
             }
 
-            return null;
+            try
+            {
+                SKColor[] pixels = working.Pixels;
+
+                // Evaluar imagen completa y recorte central (65%) para tolerar documentos fotografiados sobre una mesa
+                VisualMetrics fullMetrics = ComputeVisualMetrics(pixels, working.Width, working.Height, 0, 0, working.Width, working.Height, isInvoice);
+                int marginX = (int)(working.Width * 0.175);
+                int marginY = (int)(working.Height * 0.175);
+                VisualMetrics centerMetrics = ComputeVisualMetrics(
+                    pixels,
+                    working.Width,
+                    working.Height,
+                    marginX,
+                    marginY,
+                    Math.Max(32, working.Width - (marginX * 2)),
+                    Math.Max(32, working.Height - (marginY * 2)),
+                    isInvoice);
+
+                bool looksLikeDocument = MatchesDocumentProfile(fullMetrics, isInvoice) ||
+                                         MatchesDocumentProfile(centerMetrics, isInvoice);
+
+                if (!looksLikeDocument)
+                {
+                    return new ValidationErrorDto
+                    {
+                        Field = $"{fieldName}.content",
+                        Code = FeedbackCodes.UnrelatedDocumentContent,
+                        Message = isInvoice
+                            ? "La imagen adjunta no parece corresponder a una factura comercial. Sube una foto o escaneo legible de la factura."
+                            : "La imagen adjunta no parece corresponder a una cédula de identidad. Sube una foto o escaneo legible del documento."
+                    };
+                }
+
+                return null;
+            }
+            finally
+            {
+                resizedOwner?.Dispose();
+            }
         }
         catch (Exception ex)
         {
@@ -464,15 +481,17 @@ public sealed partial class DocumentRelevanceInspector : IDocumentRelevanceInspe
     }
 
     private static VisualMetrics ComputeVisualMetrics(
-        Image<Rgba32> image,
+        SKColor[] pixels,
+        int imageWidth,
+        int imageHeight,
         int startX,
         int startY,
         int width,
         int height,
         bool isInvoice)
     {
-        int endX = Math.Min(image.Width, startX + width);
-        int endY = Math.Min(image.Height, startY + height);
+        int endX = Math.Min(imageWidth, startX + width);
+        int endY = Math.Min(imageHeight, startY + height);
         int regionW = Math.Max(1, endX - startX);
         int regionH = Math.Max(1, endY - startY);
 
@@ -492,17 +511,18 @@ public sealed partial class DocumentRelevanceInspector : IDocumentRelevanceInspe
 
         for (int y = startY; y < endY; y++)
         {
+            int rowOffset = y * imageWidth;
             for (int x = startX; x < endX; x++)
             {
-                Rgba32 px = image[x, y];
-                double r = px.R / 255.0;
-                double g = px.G / 255.0;
-                double b = px.B / 255.0;
+                SKColor px = pixels[rowOffset + x];
+                double r = px.Red / 255.0;
+                double g = px.Green / 255.0;
+                double b = px.Blue / 255.0;
 
                 double maxC = Math.Max(r, Math.Max(g, b));
                 double minC = Math.Min(r, Math.Min(g, b));
                 double sat = maxC > 0.0001 ? (maxC - minC) / maxC : 0.0;
-                double lum = (0.299 * px.R) + (0.587 * px.G) + (0.114 * px.B);
+                double lum = (0.299 * px.Red) + (0.587 * px.Green) + (0.114 * px.Blue);
 
                 int idx = x - startX;
                 rowLum[idx] = lum;
@@ -526,8 +546,7 @@ public sealed partial class DocumentRelevanceInspector : IDocumentRelevanceInspe
                 totalHorizontalPairs++;
                 double l1 = rowLum[i - 2];
                 double l2 = rowLum[i];
-                double diff = Math.Abs(l2 - l1);
-                if (diff < 45.0)
+                if (Math.Abs(l2 - l1) < 45.0)
                 {
                     continue;
                 }

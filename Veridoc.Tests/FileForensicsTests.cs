@@ -4,14 +4,10 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Metadata.Profiles.Exif;
-using SixLabors.ImageSharp.PixelFormats;
+using SkiaSharp;
 using Veridoc.API.Controllers;
-using Veridoc.API.Data;
 using Veridoc.API.DTOs;
 using Veridoc.API.Forensics;
-using Veridoc.API.Models;
 using Veridoc.API.Services;
 using Veridoc.API.Validators;
 using Xunit;
@@ -52,36 +48,6 @@ public class FileForensicsTests
           }
         }
         """;
-
-    private sealed class InMemoryFingerprintStore : IDocumentFingerprintStore
-    {
-        public List<HuellaDocumental> Records { get; } = new();
-
-        public Task<bool> ExistsAsync(string tipoHuella, string valorHash, CancellationToken cancellationToken = default)
-        {
-            bool exists = Records.Any(r =>
-                string.Equals(r.TipoHuella, tipoHuella, StringComparison.Ordinal) &&
-                string.Equals(r.ValorHash, valorHash, StringComparison.Ordinal));
-            return Task.FromResult(exists);
-        }
-
-        public Task<IReadOnlyList<long>> GetPerceptualHashBitsAsync(string codigoTipoDocumento, CancellationToken cancellationToken = default)
-        {
-            IReadOnlyList<long> hashes = Records
-                .Where(r => r.TipoHuella == "IMAGE_PHASH" &&
-                            string.Equals(r.CodigoTipoDocumento, codigoTipoDocumento, StringComparison.OrdinalIgnoreCase) &&
-                            r.ValorPHashBits.HasValue)
-                .Select(r => r.ValorPHashBits!.Value)
-                .ToList();
-            return Task.FromResult(hashes);
-        }
-
-        public Task SaveAsync(HuellaDocumental huella, CancellationToken cancellationToken = default)
-        {
-            Records.Add(huella);
-            return Task.CompletedTask;
-        }
-    }
 
     private static (ValidationsController Controller, InMemoryFingerprintStore Store) CreateControllerWithInMemoryStore(
         IMalwareScannerService? malwareScanner = null,
@@ -124,15 +90,8 @@ public class FileForensicsTests
         return (controller, store);
     }
 
-    private static IFormFile CreateFormFile(byte[] bytes, string fileName, string contentType)
-    {
-        var stream = new MemoryStream(bytes);
-        return new FormFile(stream, 0, bytes.Length, "file", fileName)
-        {
-            Headers = new HeaderDictionary(),
-            ContentType = contentType
-        };
-    }
+    private static IFormFile CreateFormFile(byte[] bytes, string fileName, string contentType) =>
+        TestSupport.CreateFormFile(bytes, fileName, contentType);
 
     private static byte[] BuildSyntheticPdf(string producer, string creator = "VeriDoc Test Suite")
     {
@@ -173,28 +132,25 @@ public class FileForensicsTests
 
     private static byte[] BuildPatternJpeg(int quality, string? exifSoftware = null)
     {
-        using var image = new Image<Rgba32>(128, 128);
-        for (int y = 0; y < image.Height; y++)
+        using var bitmap = new SKBitmap(128, 128, SKColorType.Bgra8888, SKAlphaType.Premul);
+        var pixels = new SKColor[128 * 128];
+        for (int y = 0; y < 128; y++)
         {
-            for (int x = 0; x < image.Width; x++)
+            int rowOffset = y * 128;
+            for (int x = 0; x < 128; x++)
             {
                 byte r = (byte)((x * 2 + (y / 8) * 15) % 256);
                 byte g = (byte)((y * 2 + (x / 16) * 20) % 256);
                 byte b = (byte)(((x + y) / 2) % 256);
-                image[x, y] = new Rgba32(r, g, b);
+                pixels[rowOffset + x] = new SKColor(r, g, b);
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(exifSoftware))
-        {
-            var exifProfile = new ExifProfile();
-            exifProfile.SetValue(ExifTag.Software, exifSoftware);
-            image.Metadata.ExifProfile = exifProfile;
-        }
-
-        using var ms = new MemoryStream();
-        image.SaveAsJpeg(ms, new SixLabors.ImageSharp.Formats.Jpeg.JpegEncoder { Quality = quality });
-        return ms.ToArray();
+        bitmap.Pixels = pixels;
+        byte[] jpegBytes = TestSupport.EncodeBitmap(bitmap, SKEncodedImageFormat.Jpeg, quality);
+        return !string.IsNullOrWhiteSpace(exifSoftware)
+            ? TestSupport.InjectExifSoftwareIntoJpeg(jpegBytes, exifSoftware)
+            : jpegBytes;
     }
 
     /// <summary>

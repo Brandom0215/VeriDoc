@@ -5,8 +5,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
+using SkiaSharp;
 using Veridoc.API.Controllers;
 using Veridoc.API.DTOs;
 using Veridoc.API.Feedback;
@@ -93,15 +92,8 @@ public class SecurityHardeningAndRelevanceTests
         };
     }
 
-    private static IFormFile CreateFormFile(byte[] bytes, string fileName, string contentType)
-    {
-        var stream = new MemoryStream(bytes);
-        return new FormFile(stream, 0, bytes.Length, "file", fileName)
-        {
-            Headers = new HeaderDictionary(),
-            ContentType = contentType
-        };
-    }
+    private static IFormFile CreateFormFile(byte[] bytes, string fileName, string contentType) =>
+        TestSupport.CreateFormFile(bytes, fileName, contentType);
 
     private static byte[] BuildPdfWithPagesAndText(
         int pageCount,
@@ -193,50 +185,48 @@ public class SecurityHardeningAndRelevanceTests
 
     private static byte[] BuildVibrantRandomPhotoJpeg(int width = 400, int height = 300)
     {
-        using var image = new Image<Rgba32>(width, height);
+        using var bitmap = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        var pixels = new SKColor[width * height];
         for (int y = 0; y < height; y++)
         {
+            int rowOffset = y * width;
             for (int x = 0; x < width; x++)
             {
                 // Paisaje colorido saturado (cielo azul intenso + pasto verde saturado, sin líneas de texto)
-                if (y < height / 2)
-                {
-                    image[x, y] = new Rgba32(25, (byte)(120 + (y * 60 / height)), 235);
-                }
-                else
-                {
-                    image[x, y] = new Rgba32(30, (byte)(140 + ((x + y) % 40)), 35);
-                }
+                pixels[rowOffset + x] = y < height / 2
+                    ? new SKColor(25, (byte)(120 + (y * 60 / height)), 235)
+                    : new SKColor(30, (byte)(140 + ((x + y) % 40)), 35);
             }
         }
 
-        using var ms = new MemoryStream();
-        image.SaveAsJpeg(ms);
-        return ms.ToArray();
+        bitmap.Pixels = pixels;
+        return TestSupport.EncodeBitmap(bitmap, SKEncodedImageFormat.Jpeg, 90);
     }
 
     private static byte[] BuildSyntheticDocumentScanPng(int width = 500, int height = 650)
     {
         // Simula una factura impresa: hoja blanca con múltiples renglones de texto negro de alto contraste
-        using var image = new Image<Rgba32>(width, height, new Rgba32(248, 248, 248));
+        using var bitmap = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        var pixels = new SKColor[width * height];
+        Array.Fill(pixels, new SKColor(248, 248, 248));
+
         for (int rowBlock = 40; rowBlock < height - 50; rowBlock += 26)
         {
             for (int y = rowBlock; y < rowBlock + 8 && y < height; y++)
             {
+                int rowOffset = y * width;
                 for (int x = 35; x < width - 45; x++)
                 {
-                    // Simular caracteres y espacios entre palabras
                     if ((x % 11) < 5 && (x % 67) < 52)
                     {
-                        image[x, y] = new Rgba32(25, 25, 28);
+                        pixels[rowOffset + x] = new SKColor(25, 25, 28);
                     }
                 }
             }
         }
 
-        using var ms = new MemoryStream();
-        image.SaveAsPng(ms);
-        return ms.ToArray();
+        bitmap.Pixels = pixels;
+        return TestSupport.EncodeBitmap(bitmap, SKEncodedImageFormat.Png, 100);
     }
 
     [Fact]

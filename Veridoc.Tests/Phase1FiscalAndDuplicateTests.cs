@@ -2,9 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
-using Veridoc.API.Data;
 using Veridoc.API.DTOs;
-using Veridoc.API.Models;
 using Veridoc.API.Services;
 using Veridoc.API.Validators;
 using Xunit;
@@ -21,39 +19,9 @@ public class Phase1FiscalAndDuplicateTests
     private static readonly DateOnly FixedReferenceDate = new(2026, 6, 15);
     private const string ValidSampleCufe = "FE0120000015567891700123000020260601000000000100111234567890123456";
 
-    private sealed class InMemoryDocumentFingerprintStore : IDocumentFingerprintStore
+    private static (ValidationService Service, InMemoryFingerprintStore Store) CreateServiceWithFingerprintStore()
     {
-        public List<HuellaDocumental> Records { get; } = new();
-
-        public Task<bool> ExistsAsync(string tipoHuella, string valorHash, CancellationToken cancellationToken = default)
-        {
-            bool exists = Records.Any(r =>
-                string.Equals(r.TipoHuella, tipoHuella, StringComparison.Ordinal) &&
-                string.Equals(r.ValorHash, valorHash, StringComparison.Ordinal));
-            return Task.FromResult(exists);
-        }
-
-        public Task<IReadOnlyList<long>> GetPerceptualHashBitsAsync(string codigoTipoDocumento, CancellationToken cancellationToken = default)
-        {
-            IReadOnlyList<long> hashes = Records
-                .Where(r => r.TipoHuella == "IMAGE_PHASH" &&
-                            string.Equals(r.CodigoTipoDocumento, codigoTipoDocumento, StringComparison.OrdinalIgnoreCase) &&
-                            r.ValorPHashBits.HasValue)
-                .Select(r => r.ValorPHashBits!.Value)
-                .ToList();
-            return Task.FromResult(hashes);
-        }
-
-        public Task SaveAsync(HuellaDocumental huella, CancellationToken cancellationToken = default)
-        {
-            Records.Add(huella);
-            return Task.CompletedTask;
-        }
-    }
-
-    private static (ValidationService Service, InMemoryDocumentFingerprintStore Store) CreateServiceWithFingerprintStore()
-    {
-        var store = new InMemoryDocumentFingerprintStore();
+        var store = new InMemoryFingerprintStore();
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {

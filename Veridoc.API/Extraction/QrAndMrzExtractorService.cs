@@ -1,8 +1,6 @@
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.Processing;
+using SkiaSharp;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Content;
 using Veridoc.API.DTOs;
@@ -10,13 +8,13 @@ using Veridoc.API.Forensics;
 using Veridoc.API.Validators;
 using ZXing;
 using ZXing.Common;
-using ZXing.ImageSharp;
+using ZXing.SkiaSharp;
 
 namespace Veridoc.API.Extraction;
 
 /// <summary>
 /// Implementación en memoria RAM de <see cref="IQrAndMrzExtractorService"/> basada en
-/// <c>ZXing.Net.Bindings.ImageSharp.V3</c> y <c>PdfPig</c>.
+/// <c>ZXing.Net.Bindings.SkiaSharp</c> y <c>PdfPig</c>.
 /// Aplica límites anti-DoS, nunca registra PII en logs y degrada limpiamente ante imágenes borrosas.
 /// </summary>
 public sealed class QrAndMrzExtractorService : IQrAndMrzExtractorService
@@ -307,45 +305,65 @@ public sealed class QrAndMrzExtractorService : IQrAndMrzExtractorService
         return false;
     }
 
-    private async Task<string?> TryDecodeQrFromImageBytesAsync(byte[] imageBytes, CancellationToken cancellationToken)
+    private Task<string?> TryDecodeQrFromImageBytesAsync(byte[] imageBytes, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         try
         {
-            await using var stream = new MemoryStream(imageBytes, writable: false);
-            using Image<Rgba32> image = await Image.LoadAsync<Rgba32>(stream, cancellationToken);
+            using SKBitmap? decoded = SKBitmap.Decode(imageBytes);
+            if (decoded is null)
+            {
+                return Task.FromResult<string?>(null);
+            }
+
+            SKBitmap working = decoded;
+            SKBitmap? resizedOwner = null;
 
             // Redimensionar imágenes muy grandes para mantener baja latencia y evitar picos de CPU
-            if (image.Width > MaxDecodeDimension || image.Height > MaxDecodeDimension)
+            if (decoded.Width > MaxDecodeDimension || decoded.Height > MaxDecodeDimension)
             {
                 double scale = Math.Min(
-                    (double)MaxDecodeDimension / image.Width,
-                    (double)MaxDecodeDimension / image.Height);
+                    (double)MaxDecodeDimension / decoded.Width,
+                    (double)MaxDecodeDimension / decoded.Height);
 
-                int targetW = Math.Max(1, (int)Math.Round(image.Width * scale));
-                int targetH = Math.Max(1, (int)Math.Round(image.Height * scale));
-                image.Mutate(ctx => ctx.Resize(targetW, targetH));
+                int targetW = Math.Max(1, (int)Math.Round(decoded.Width * scale));
+                int targetH = Math.Max(1, (int)Math.Round(decoded.Height * scale));
+                var targetInfo = new SKImageInfo(targetW, targetH, SKColorType.Bgra8888, SKAlphaType.Premul);
+                resizedOwner = decoded.Resize(targetInfo, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None));
+                if (resizedOwner is not null)
+                {
+                    working = resizedOwner;
+                }
             }
 
-            // Pasada rápida
-            string? fastResult = DecodeWithOptions(image, tryHarder: false, tryInverted: false);
-            if (fastResult is not null)
+            try
             {
-                return fastResult;
-            }
+                // Pasada rápida
+                string? fastResult = DecodeWithOptions(working, tryHarder: false, tryInverted: false);
+                if (fastResult is not null)
+                {
+                    return Task.FromResult<string?>(fastResult);
+                }
 
-            // Segunda pasada más tolerante para fotos inclinadas o con bajo contraste
-            return DecodeWithOptions(image, tryHarder: true, tryInverted: true);
+                // Segunda pasada más tolerante para fotos inclinadas o con bajo contraste
+                return Task.FromResult(DecodeWithOptions(working, tryHarder: true, tryInverted: true));
+            }
+            finally
+            {
+                resizedOwner?.Dispose();
+            }
         }
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "Degradación limpia al decodificar QR desde imagen en memoria.");
-            return null;
+            return Task.FromResult<string?>(null);
         }
     }
 
-    private static string? DecodeWithOptions(Image<Rgba32> image, bool tryHarder, bool tryInverted)
+    private static string? DecodeWithOptions(SKBitmap image, bool tryHarder, bool tryInverted)
     {
-        var reader = new ZXing.ImageSharp.BarcodeReader<Rgba32>
+        var reader = new BarcodeReader
         {
             AutoRotate = tryHarder,
             Options = new DecodingOptions
