@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Veridoc.API.DTOs;
+using Veridoc.API.Models;
 using Veridoc.API.Services;
 using Veridoc.API.Validators;
 using Xunit;

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using SkiaSharp;
 using Veridoc.API.Controllers;
 using Veridoc.API.DTOs;
 using Veridoc.API.Extraction;
@@ -206,10 +207,11 @@ public class LocalPdfTextExtractorTests
 
     private static byte[] BuildSimpleImageJpeg()
     {
-        using var img = new Image<Rgba32>(120, 120, Color.LightGray);
-        using var ms = new MemoryStream();
-        img.SaveAsJpeg(ms);
-        return ms.ToArray();
+        using var bitmap = new SKBitmap(120, 120, SKColorType.Bgra8888, SKAlphaType.Premul);
+        var pixels = new SKColor[120 * 120];
+        Array.Fill(pixels, SKColors.LightGray);
+        bitmap.Pixels = pixels;
+        return TestSupport.EncodeBitmap(bitmap, SKEncodedImageFormat.Jpeg, 90);
     }
 
     /// <summary>

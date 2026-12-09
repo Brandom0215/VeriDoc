@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using SkiaSharp;
 using Veridoc.API.Controllers;
 using Veridoc.API.DTOs;
 using Veridoc.API.Extraction;
@@ -165,23 +166,24 @@ public class QrAndMrzExtractionTests
 
     private static byte[] BuildPatternJpeg(int seed)
     {
-        using var image = new Image<Rgba32>(160, 160);
-        for (int y = 0; y < image.Height; y++)
+        using var bitmap = new SKBitmap(160, 160, SKColorType.Bgra8888, SKAlphaType.Premul);
+        var pixels = new SKColor[160 * 160];
+        for (int y = 0; y < 160; y++)
         {
-            for (int x = 0; x < image.Width; x++)
+            int rowOffset = y * 160;
+            for (int x = 0; x < 160; x++)
             {
                 bool stripe = seed % 2 == 0
                     ? ((x / 16 + y / 32) % 2 == 0)
                     : ((x / 8 - y / 12 + 20) % 3 == 0);
 
                 byte baseVal = stripe ? (byte)(70 + (seed * 35) % 120) : (byte)(210 - (seed * 25) % 90);
-                image[x, y] = new Rgba32(baseVal, (byte)((baseVal + x) % 256), (byte)((baseVal + y) % 256));
+                pixels[rowOffset + x] = new SKColor(baseVal, (byte)((baseVal + x) % 256), (byte)((baseVal + y) % 256));
             }
         }
 
-        using var ms = new MemoryStream();
-        image.SaveAsJpeg(ms);
-        return ms.ToArray();
+        bitmap.Pixels = pixels;
+        return TestSupport.EncodeBitmap(bitmap, SKEncodedImageFormat.Jpeg, 90);
     }
 
     /// <summary>
