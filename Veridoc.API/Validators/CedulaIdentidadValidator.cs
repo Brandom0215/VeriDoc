@@ -36,8 +36,8 @@ public partial class CedulaIdentidadValidator : IDocumentValidator
         new RuleMetadataDto
         {
             Code = "REQUIRED_FIELD",
-            Name = "Campos obligatorios de cédula",
-            Description = "Todos los campos (numeroCedula, nombreCompleto o nombres/apellidos, fechaNacimiento, fechaExpedicion, fechaExpiracion, nacionalidad) son obligatorios."
+            Name = "Campos obligatorios y longitud máxima (30 caracteres)",
+            Description = "Todos los campos (numeroCedula, nombreCompleto o nombres/apellidos, fechaNacimiento, fechaExpedicion, fechaExpiracion, nacionalidad) son obligatorios y los campos de texto permiten un máximo de 30 caracteres."
         },
         new RuleMetadataDto
         {
@@ -349,20 +349,27 @@ public partial class CedulaIdentidadValidator : IDocumentValidator
     private static string? ExtractRequiredString(
         JsonElement element,
         string fieldName,
-        List<ValidationErrorDto> errors)
+        List<ValidationErrorDto> errors,
+        int maxLength = JsonElementHelper.MaxTextFieldLength)
     {
-        if (JsonElementHelper.TryGetNonEmptyString(element, fieldName, out string? value, out bool isInvalidType))
+        if (JsonElementHelper.TryGetNonEmptyString(element, fieldName, out string? value, out bool isInvalidType, maxLength))
         {
             return value;
         }
 
         if (isInvalidType)
         {
+            bool exceededLength = JsonElementHelper.TryGetPropertyIgnoreCase(element, fieldName, out JsonElement prop) &&
+                                  prop.ValueKind == JsonValueKind.String &&
+                                  (prop.GetString()?.Trim().Length ?? 0) > maxLength;
+
             errors.Add(new ValidationErrorDto
             {
                 Field = fieldName,
                 Code = "INVALID_FORMAT",
-                Message = $"El campo '{fieldName}' debe ser una cadena de texto válida."
+                Message = exceededLength
+                    ? $"El campo '{fieldName}' no puede superar los {maxLength} caracteres."
+                    : $"El campo '{fieldName}' debe ser una cadena de texto válida."
             });
             return null;
         }

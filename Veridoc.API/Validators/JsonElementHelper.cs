@@ -1,3 +1,4 @@
+
 using System.Globalization;
 using System.Text.Json;
 
@@ -10,7 +11,13 @@ namespace Veridoc.API.Validators;
 public static class JsonElementHelper
 {
     /// <summary>
-    /// Longitud máxima permitida para cualquier campo de texto individual en un documento JSON.
+    /// Longitud máxima permitida para campos de texto editables (nombres, nacionalidad, cliente, RUC, número de documento).
+    /// Previene abusos de entrada y denegación de servicio en expresiones regulares (ReDoS).
+    /// </summary>
+    public const int MaxTextFieldLength = 30;
+
+    /// <summary>
+    /// Longitud máxima permitida para campos técnicos largos (como CUFE o cadenas MRZ) en un documento JSON.
     /// Previene ataques de agotamiento de memoria y denegación de servicio en expresiones regulares (ReDoS).
     /// </summary>
     public const int MaxStringFieldLength = 200;

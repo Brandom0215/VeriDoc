@@ -187,8 +187,9 @@ public class FileForensicsTests
 
         if (!string.IsNullOrWhiteSpace(exifSoftware))
         {
-            image.Metadata.ExifProfile = new ExifProfile();
-            image.Metadata.ExifProfile.SetValue(ExifTag.Software, exifSoftware);
+            var exifProfile = new ExifProfile();
+            exifProfile.SetValue(ExifTag.Software, exifSoftware);
+            image.Metadata.ExifProfile = exifProfile;
         }
 
         using var ms = new MemoryStream();

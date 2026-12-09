@@ -6,6 +6,7 @@
 
     const LIMITS = {
         maxFileBytes: 10 * 1024 * 1024, // 10 MB por archivo
+        maxTextLength: 30, // Máximo de caracteres en espacios de texto
         healthTimeoutMs: 6000,
         requestTimeoutMs: 15000,
         uploadTimeoutMs: 25000
@@ -47,6 +48,8 @@
         "backFile.metadata": "Archivo del reverso",
         "file.security": "Revisión de seguridad",
         "backFile.security": "Revisión de seguridad",
+        "file.content": "Contenido del archivo",
+        "backFile.content": "Contenido del reverso",
         mrz: "Zona de lectura del reverso"
     };
 

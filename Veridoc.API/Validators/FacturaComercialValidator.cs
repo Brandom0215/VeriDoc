@@ -54,8 +54,8 @@ public partial class FacturaComercialValidator : IDocumentValidator
         new RuleMetadataDto
         {
             Code = "REQUIRED_FIELD",
-            Name = "Campos obligatorios de factura",
-            Description = "Todos los campos base (numeroFactura, rucEmisor, nombreCliente, fechaEmision, fechaVencimiento, subtotal, itbms, total, moneda) son obligatorios."
+            Name = "Campos obligatorios y longitud máxima (30 caracteres)",
+            Description = "Todos los campos base (numeroFactura, rucEmisor, nombreCliente, fechaEmision, fechaVencimiento, subtotal, itbms, total, moneda) son obligatorios y los campos de texto permiten un máximo de 30 caracteres."
         },
         new RuleMetadataDto
         {
@@ -170,9 +170,9 @@ public partial class FacturaComercialValidator : IDocumentValidator
         bool hasItbms = TryExtractRequiredDecimal(documentElement, "itbms", out decimal itbms, errors);
         bool hasTotal = TryExtractRequiredDecimal(documentElement, "total", out decimal total, errors);
 
-        // Campos opcionales v2.0 (SFEP / DGI): dv, cufe, qrUrl (URLs SFEP pueden superar 200 caracteres)
-        string? explicitDv = ExtractOptionalString(documentElement, "dv", errors);
-        string? cufe = ExtractOptionalString(documentElement, "cufe", errors);
+        // Campos opcionales v2.0 (SFEP / DGI): dv (<= 30), cufe (66 chars), qrUrl (URLs SFEP hasta 512 chars)
+        string? explicitDv = ExtractOptionalString(documentElement, "dv", errors, maxLength: JsonElementHelper.MaxTextFieldLength);
+        string? cufe = ExtractOptionalString(documentElement, "cufe", errors, maxLength: JsonElementHelper.MaxStringFieldLength);
         string? qrUrl = ExtractOptionalString(documentElement, "qrUrl", errors, maxLength: 512);
 
         // Regla 2: Validaciones de formato (numeroFactura, rucEmisor, nombreCliente, moneda)
@@ -406,20 +406,27 @@ public partial class FacturaComercialValidator : IDocumentValidator
     private static string? ExtractRequiredString(
         JsonElement element,
         string fieldName,
-        List<ValidationErrorDto> errors)
+        List<ValidationErrorDto> errors,
+        int maxLength = JsonElementHelper.MaxTextFieldLength)
     {
-        if (JsonElementHelper.TryGetNonEmptyString(element, fieldName, out string? value, out bool isInvalidType))
+        if (JsonElementHelper.TryGetNonEmptyString(element, fieldName, out string? value, out bool isInvalidType, maxLength))
         {
             return value;
         }
 
         if (isInvalidType)
         {
+            bool exceededLength = JsonElementHelper.TryGetPropertyIgnoreCase(element, fieldName, out JsonElement prop) &&
+                                  prop.ValueKind == JsonValueKind.String &&
+                                  (prop.GetString()?.Trim().Length ?? 0) > maxLength;
+
             errors.Add(new ValidationErrorDto
             {
                 Field = fieldName,
                 Code = "INVALID_FORMAT",
-                Message = $"El campo '{fieldName}' debe ser una cadena de texto válida."
+                Message = exceededLength
+                    ? $"El campo '{fieldName}' no puede superar los {maxLength} caracteres."
+                    : $"El campo '{fieldName}' debe ser una cadena de texto válida."
             });
             return null;
         }
@@ -440,7 +447,7 @@ public partial class FacturaComercialValidator : IDocumentValidator
         JsonElement element,
         string fieldName,
         List<ValidationErrorDto> errors,
-        int maxLength = JsonElementHelper.MaxStringFieldLength)
+        int maxLength = JsonElementHelper.MaxTextFieldLength)
     {
         if (!JsonElementHelper.TryGetPropertyIgnoreCase(element, fieldName, out _))
         {
@@ -454,11 +461,17 @@ public partial class FacturaComercialValidator : IDocumentValidator
 
         if (isInvalidType)
         {
+            bool exceededLength = JsonElementHelper.TryGetPropertyIgnoreCase(element, fieldName, out JsonElement prop) &&
+                                  prop.ValueKind == JsonValueKind.String &&
+                                  (prop.GetString()?.Trim().Length ?? 0) > maxLength;
+
             errors.Add(new ValidationErrorDto
             {
                 Field = fieldName,
                 Code = "INVALID_FORMAT",
-                Message = $"El campo '{fieldName}' debe ser una cadena de texto válida."
+                Message = exceededLength
+                    ? $"El campo '{fieldName}' no puede superar los {maxLength} caracteres."
+                    : $"El campo '{fieldName}' debe ser una cadena de texto válida."
             });
         }
 

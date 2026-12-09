@@ -154,6 +154,13 @@
             message: "Las dimensiones de la imagen superan el límite seguro.",
             hint: "Reduce el tamaño de la foto e intenta de nuevo."
         },
+        PDF_PAGE_LIMIT_EXCEEDED: {
+            tone: "warn",
+            badge: "PDF muy extenso",
+            title: "El PDF supera las 20 páginas permitidas",
+            message: "Por seguridad solo se aceptan documentos de hasta 20 páginas.",
+            hint: "Sube únicamente las páginas de tu cédula o factura."
+        },
         MALWARE_SCANNER_UNAVAILABLE: {
             tone: "warn",
             badge: "No disponible",

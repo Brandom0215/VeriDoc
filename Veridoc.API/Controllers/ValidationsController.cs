@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Veridoc.API.DTOs;
 using Veridoc.API.Feedback;
 using Veridoc.API.Services;
@@ -72,7 +73,8 @@ public class ValidationsController : ControllerBase
     /// </returns>
     [HttpPost("with-file")]
     [Consumes("multipart/form-data")]
-    [RequestSizeLimit(10_551_296)]
+    [RequestSizeLimit(21_102_592)]
+    [EnableRateLimiting("WithFileUpload")]
     [ProducesResponseType(typeof(ValidationResponseDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status401Unauthorized)]

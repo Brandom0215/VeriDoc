@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.OpenApi;
@@ -15,18 +16,23 @@ using Veridoc.API.Validators;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// 1. Endurecimiento (Hardening) del servidor Kestrel: ocultar banner Server y limitar cuerpo máximo a ~10 MB para multipart
-//    (POST /api/validations mantiene explícitamente [RequestSizeLimit(65_536)] de 64 KB).
+// 1. Endurecimiento (Hardening) del servidor Kestrel: ocultar banner Server y limitar cuerpo máximo a ~20 MB para doble archivo
+//    (cada archivo individual mantiene máximo 10 MB en FileForensicsService y POST /api/validations mantiene 64 KB).
 builder.WebHost.ConfigureKestrel(kestrel =>
 {
     kestrel.AddServerHeader = false;
-    kestrel.Limits.MaxRequestBodySize = 10_551_296;
+    kestrel.Limits.MaxRequestBodySize = 21_102_592;
 });
 
 builder.Services.Configure<FormOptions>(options =>
 {
-    options.MultipartBodyLengthLimit = 10_551_296;
+    options.MultipartBodyLengthLimit = 21_102_592;
     options.ValueLengthLimit = 65_536;
+});
+
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
 });
 
 // 2. Configuración de controladores, límite de profundidad JSON (MaxDepth = 16) y respuesta 400 estandarizada
@@ -75,6 +81,21 @@ builder.Services.AddRateLimiter(rateLimiter =>
                 AutoReplenishment = true
             });
     });
+
+    // Política más estricta para subida y análisis de archivos en RAM (mitiga abuso de CPU/memoria)
+    rateLimiter.AddPolicy("WithFileUpload", httpContext =>
+    {
+        string clientIp = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: $"upload:{clientIp}",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 15,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            });
+    });
 });
 
 // 4. Configuración de Entity Framework Core con PostgreSQL (soporta URL directa de Supabase o formato Host=...)
@@ -102,6 +123,7 @@ if (builder.Configuration.GetValue("MalwareScanning:Enabled", true))
     }
 }
 builder.Services.AddScoped<IFileForensicsService, FileForensicsService>();
+builder.Services.AddSingleton<IDocumentRelevanceInspector, DocumentRelevanceInspector>();
 builder.Services.AddSingleton<IQrAndMrzExtractorService, QrAndMrzExtractorService>();
 builder.Services.AddSingleton<ICrossCheckService, CrossCheckService>();
 builder.Services.AddSingleton<ILocalPdfTextExtractor, LocalPdfTextExtractor>();
@@ -111,15 +133,31 @@ builder.Services.AddSingleton<IDocumentValidator, CedulaIdentidadValidator>();
 builder.Services.AddSingleton<IDocumentValidator, FacturaComercialValidator>();
 builder.Services.AddScoped<IValidationService, ValidationService>();
 
-// 6. Configuración de CORS para permitir que la interfaz de demostración externa consuma la API
+// 6. Configuración segura de CORS por lista blanca (sin AllowAnyOrigin en Producción)
+string[] configuredOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
+    ?? ["http://localhost:5500", "http://127.0.0.1:5500", "http://localhost:5197"];
+
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("DemoClientPolicy", policy =>
     {
-        policy.AllowAnyOrigin()
-              .AllowAnyMethod()
-              .WithHeaders("Content-Type", ApiKeyAuthMiddleware.ApiKeyHeaderName, "X-Correlation-Id")
-              .WithExposedHeaders("X-Correlation-Id");
+        if (builder.Environment.IsDevelopment())
+        {
+            policy.SetIsOriginAllowed(origin =>
+                string.Equals(origin, "null", StringComparison.OrdinalIgnoreCase) ||
+                configuredOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase) ||
+                (Uri.TryCreate(origin, UriKind.Absolute, out Uri? uri) && uri.IsLoopback))
+                  .AllowAnyMethod()
+                  .WithHeaders("Content-Type", ApiKeyAuthMiddleware.ApiKeyHeaderName, "X-Correlation-Id")
+                  .WithExposedHeaders("X-Correlation-Id");
+        }
+        else
+        {
+            policy.WithOrigins(configuredOrigins)
+                  .AllowAnyMethod()
+                  .WithHeaders("Content-Type", ApiKeyAuthMiddleware.ApiKeyHeaderName, "X-Correlation-Id")
+                  .WithExposedHeaders("X-Correlation-Id");
+        }
     });
 });
 
@@ -157,10 +195,27 @@ builder.Services.AddSwaggerGen(options =>
 
 var app = builder.Build();
 
+// Validación fail-fast de secretos obligatorios fuera de Development
+if (!app.Environment.IsDevelopment())
+{
+    string? prodApiKey = app.Configuration["Authentication:ApiKey"];
+    string? prodHmacKey = app.Configuration["Security:FingerprintHmacKey"];
+    if (string.IsNullOrWhiteSpace(prodApiKey) || prodApiKey.Length < 16)
+    {
+        throw new InvalidOperationException("En producción debe configurarse 'Authentication:ApiKey' con al menos 16 caracteres.");
+    }
+
+    if (string.IsNullOrWhiteSpace(prodHmacKey) || prodHmacKey.Length < 32)
+    {
+        throw new InvalidOperationException("En producción debe configurarse 'Security:FingerprintHmacKey' con al menos 32 caracteres.");
+    }
+}
+
 // 8. Inicialización resiliente del esquema y catálogo de reglas en PostgreSQL / Supabase
 await DbInitializer.TryInitializeAsync(app.Services);
 
 // 9. Tubería (Pipeline) de procesamiento HTTP y Seguridad
+app.UseForwardedHeaders();
 app.UseMiddleware<GlobalExceptionMiddleware>();
 app.UseMiddleware<SecurityHeadersMiddleware>();
 
