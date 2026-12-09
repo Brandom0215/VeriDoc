@@ -22,6 +22,10 @@
             riskBarFill: document.getElementById("riskBarFill"),
             forensicSoftware: document.getElementById("forensicSoftware"),
             forensicCrossCheck: document.getElementById("forensicCrossCheck"),
+            forensicSecurity: document.getElementById("forensicSecurity"),
+            forensicAutoExtract: document.getElementById("forensicAutoExtract"),
+            dgiVerifyRow: document.getElementById("dgiVerifyRow"),
+            dgiBtn: document.getElementById("btnVerifyDgi"),
             errorsSection: document.getElementById("errorsSection"),
             errorsBody: document.getElementById("errorsTableBody"),
             errorCount: document.getElementById("errorCountText"),
@@ -29,6 +33,8 @@
             warningsBody: document.getElementById("warningsTableBody"),
             warningCount: document.getElementById("warningCountText"),
             correlationId: document.getElementById("correlationIdText"),
+            shaRow: document.getElementById("forensicSha256Row"),
+            shaText: document.getElementById("forensicSha256Text"),
             jsonViewer: document.getElementById("responseJsonViewer"),
             copyRefBtn: document.getElementById("btnCopyReference")
         };
@@ -127,7 +133,29 @@
         tbody.replaceChildren(fragment);
     }
 
-    function renderForensics(riskLevel, riskScore, forensics) {
+    // Verifica que la URL pertenezca por HTTPS al portal oficial de la DGI antes de habilitar enlace externo
+    function getSafeOfficialDgiUrl(rawUrl) {
+        if (!rawUrl || typeof rawUrl !== "string") return "";
+        try {
+            const parsed = new URL(rawUrl.trim());
+            if (parsed.protocol !== "https:") return "";
+            if (parsed.hostname.toLowerCase() !== "dgi-fep.mef.gob.pa") return "";
+            return parsed.toString();
+        } catch {
+            return "";
+        }
+    }
+
+    function formatMalwareStatus(status) {
+        if (!status) return "No aplica";
+        const normalized = String(status).toLowerCase();
+        if (normalized === "clean") return "Archivo seguro";
+        if (normalized === "malicious") return "Bloqueado por seguridad";
+        if (normalized === "skipped") return "Revisión omitida";
+        return "Revisado";
+    }
+
+    function renderForensics(riskLevel, riskScore, forensics, officialDgiUrl) {
         const ui = getDom();
         const score = typeof riskScore === "number" ? Math.max(0, Math.min(100, riskScore)) : 0;
         const level = (riskLevel || "Low").toLowerCase();
@@ -149,6 +177,26 @@
             ui.forensicCrossCheck.textContent = "No aplica";
         }
 
+        if (ui.forensicSecurity) {
+            ui.forensicSecurity.textContent = formatMalwareStatus(forensics && forensics.malwareScanStatus);
+        }
+
+        if (ui.forensicAutoExtract) {
+            ui.forensicAutoExtract.textContent = forensics && forensics.autoExtracted
+                ? "Datos leídos del PDF"
+                : "Ingreso manual";
+        }
+
+        if (ui.dgiBtn && ui.dgiVerifyRow) {
+            if (officialDgiUrl) {
+                ui.dgiBtn.href = officialDgiUrl;
+                ui.dgiVerifyRow.classList.remove("hidden");
+            } else {
+                ui.dgiBtn.href = "#";
+                ui.dgiVerifyRow.classList.add("hidden");
+            }
+        }
+
         ui.forensicsCard.classList.remove("hidden");
     }
 
@@ -157,6 +205,18 @@
         const refId = apiResult.correlationId || "";
         ui.correlationId.textContent = refId || "Sin referencia";
         ui.copyRefBtn.classList.toggle("hidden", !refId);
+
+        const sha256 = apiResult.data && apiResult.data.forensics && apiResult.data.forensics.fileSha256;
+        if (ui.shaText && ui.shaRow) {
+            if (sha256) {
+                ui.shaText.textContent = sha256;
+                ui.shaRow.classList.remove("hidden");
+            } else {
+                ui.shaText.textContent = "—";
+                ui.shaRow.classList.add("hidden");
+            }
+        }
+
         ui.jsonViewer.textContent = JSON.stringify(apiResult.data || {}, null, 2);
     }
 
@@ -192,8 +252,11 @@
                 }
             }
 
-            if (data.forensics || typeof data.riskScore === "number") {
-                renderForensics(data.riskLevel, data.riskScore, data.forensics);
+            const extractedQr = data.extractedDocument && data.extractedDocument.qrUrl;
+            const officialDgiUrl = getSafeOfficialDgiUrl(extractedQr || hooks.declaredQrUrl);
+
+            if (data.forensics || typeof data.riskScore === "number" || officialDgiUrl) {
+                renderForensics(data.riskLevel, data.riskScore, data.forensics, officialDgiUrl);
             }
 
             if (errors.length > 0) {

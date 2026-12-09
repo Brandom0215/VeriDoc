@@ -39,27 +39,32 @@ VeriDoc/
 
 ---
 
-## 2. Tipos de Documentos y Reglas del MVP
+## 2. Tipos de Documentos y Reglas (v2.0)
 
 ### A. Cédula de Identidad (`cedula_identidad`)
-- **Campos esperados:** `numeroCedula`, `nombreCompleto`, `fechaNacimiento`, `fechaExpedicion`, `fechaExpiracion`, `nacionalidad`.
-- **6 Reglas implementadas:**
-  1. `REQUIRED_FIELD`: Todos los campos son obligatorios.
-  2. `INVALID_CEDULA_FORMAT`: Nomenclatura de cédula panameña (`8-888-8888`, `PE-12-345`, `E-8-123456`, `N-10-1234`, `1-AV-12-345`).
-  3. `INVALID_BIRTH_DATE`: Formato `YYYY-MM-DD`, no futura y edad máxima razonable ($\le 120$ años).
-  4. `UNDERAGE_HOLDER`: Titular mayor de edad ($\ge 18$ años cumplidos).
+- **Campos esperados:** `numeroCedula`, `nombreCompleto` (o `nombres` + `apellidos`), `fechaNacimiento`, `fechaExpedicion`, `fechaExpiracion`, `nacionalidad` (y campo opcional `mrz` / imagen de reverso QR/MRZ).
+- **7 Reglas implementadas:**
+  1. `REQUIRED_FIELD`: Todos los campos base son obligatorios (acepta `nombreCompleto` o `nombres`/`apellidos`).
+  2. `INVALID_CEDULA_FORMAT`: Normalización previa de ceros a la izquierda (`08-0800-00123 → 8-800-123`) y nomenclatura panameña (`1–13`, `AV`, `PI`, `PE`, `E`, `N`).
+  3. `INVALID_BIRTH_DATE`: Formato `YYYY-MM-DD`, no futura y edad máxima razonable (≤ 120 años).
+  4. `UNDERAGE_HOLDER`: Titular mayor de edad (≥ 18 años cumplidos).
   5. `INCONSISTENT_ISSUE_EXPIRY_DATES`: `fechaExpedicion > fechaNacimiento` (no futura) y `fechaExpiracion > fechaExpedicion`.
   6. `DOCUMENT_EXPIRED`: Documento vigente (`fechaExpiracion >= fecha actual`).
+  7. `DUPLICATE_DOCUMENT_DETECTED`: Control de duplicidad mediante `HMAC-SHA256` sobre la cédula normalizada sin almacenar PII (Ley 81 de 2019).
 
 ### B. Factura Comercial (`factura_comercial`)
-- **Campos esperados:** `numeroFactura`, `rucEmisor`, `nombreCliente`, `fechaEmision`, `fechaVencimiento`, `subtotal`, `itbms`, `total`, `moneda`.
-- **6 Reglas implementadas:**
-  1. `REQUIRED_FIELD`: Todos los campos de texto y numéricos son obligatorios.
+- **Campos esperados:** `numeroFactura`, `rucEmisor`, `nombreCliente`, `fechaEmision`, `fechaVencimiento`, `subtotal`, `itbms`, `total`, `moneda`, más campos opcionales SFEP/DGI (`dv`, `cufe`, `qrUrl`).
+- **10 Reglas implementadas:**
+  1. `REQUIRED_FIELD`: Todos los campos base de texto y numéricos son obligatorios.
   2. `INVALID_FORMAT`: `numeroFactura` con patrón `FAC-XXXX`, `rucEmisor` con estructura válida de RUC y `moneda` en `USD` o `PAB`.
-  3. `OUT_OF_RANGE_AMOUNT`: `subtotal > 0`, `itbms >= 0`, `total > 0`.
-  4. `INCONSISTENT_TOTAL`: Consistencia aritmética exacta (`subtotal + itbms == total`).
-  5. `INCONSISTENT_TAX_RATE`: Congruencia del ITBMS al $0\%$ (exento) o $7\%$ del `subtotal` ($\pm 0.01$).
-  6. `INCONSISTENT_INVOICE_DATES`: Formato `YYYY-MM-DD`, `fechaEmision` no futura y `fechaVencimiento >= fechaEmision`.
+  3. `INVALID_RUC_DV`: Validación matemática del Dígito Verificador (DV) según el algoritmo Módulo 11 de la DGI de Panamá cuando se provee `dv` o sufijo `DV XX`.
+  4. `OUT_OF_RANGE_AMOUNT`: `subtotal > 0`, `itbms >= 0`, `total > 0`.
+  5. `INCONSISTENT_TOTAL`: Consistencia aritmética exacta (`subtotal + itbms == total`).
+  6. `INCONSISTENT_TAX_RATE`: Congruencia del ITBMS con tasas fiscales vigentes en Panamá: **`0%`, `7%`, `10%` o `15%`** del `subtotal` (±0.01).
+  7. `INCONSISTENT_INVOICE_DATES`: Formato `YYYY-MM-DD`, `fechaEmision` no futura y `fechaVencimiento >= fechaEmision`.
+  8. `INVALID_CUFE_FORMAT`: Estructura oficial SFEP del CUFE (66 caracteres iniciando con `FE`).
+  9. `INVALID_DGI_QR_DOMAIN`: Dominio oficial HTTPS `dgi-fep.mef.gob.pa` (anti-phishing) y coincidencia con `chFE`.
+  10. `DUPLICATE_INVOICE_COMPOSITE`: Control de duplicidad compuesta mediante `HMAC-SHA256` (`rucNormalizado|numeroFactura|fechaEmision|total`) sin almacenar PII.
 
 ---
 

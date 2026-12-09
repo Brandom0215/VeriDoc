@@ -2,7 +2,7 @@
 
 **Proyecto de pruebas:** `Veridoc.Tests` (xUnit v2.9.3 sobre .NET 10.0)\
 **Comando de verificación:** `dotnet test Veridoc.slnx`\
-**Estado v2.0 Completo (Fases 1–4 Ejecutadas):** **91 ejecuciones xUnit (Casos `#01` a `#64` + pruebas de seguridad y borde) | 91 exitosas ($100\%$ de acierto).**  
+**Estado v2.0 Completo (Fases 1–4 + Sistema de Feedback Ejecutado):** **102 ejecuciones xUnit (Casos `#01` a `#64` + 11 ejecuciones de `FeedbackSystemTests.cs` + pruebas de seguridad y borde) | 102 exitosas (100 % de acierto) | Duración Release: `558 ms`.**  
 **Checklist manual de interfaz:** Caso `#65` (verificación visual end-to-end en `Veridoc.DemoClient`).
 
 ---
@@ -43,7 +43,7 @@
 | 23 | `Validate_OutOfRangeAmounts` (`subtotal <= 0`) | Valor fuera de límites | `subtotal: 0.00`, `itbms: 0.00`, `total: 10.00` | Error `OUT_OF_RANGE_AMOUNT` en `subtotal` | Error `OUT_OF_RANGE_AMOUNT` en `subtotal` | PASS |
 | 24 | `Validate_OutOfRangeAmounts` (`itbms < 0`) | Valor fuera de límites | `subtotal: 100.00`, `itbms: -5.00`, `total: 95.00` | Error `OUT_OF_RANGE_AMOUNT` en `itbms` | Error `OUT_OF_RANGE_AMOUNT` en `itbms` | PASS |
 | 25 | `Validate_InconsistentTotal` | Inconsistencia aritmética | `subtotal: 100.00`, `itbms: 7.00`, `total: 120.00` | Error `INCONSISTENT_TOTAL` en `total` | Error `INCONSISTENT_TOTAL` en `total` | PASS |
-| 26 | `Validate_InconsistentTaxRate` | Inconsistencia tributaria | `subtotal: 100.00`, `itbms: 15.00` (en v1.0 solo 0%/7%; en v2.0 se actualizará a tasa inválida ej. 12%) | Error `INCONSISTENT_TAX_RATE` en `itbms` | Error `INCONSISTENT_TAX_RATE` en `itbms` | PASS |
+| 26 | `Validate_InconsistentTaxRate` | Inconsistencia tributaria | `subtotal: 100.00`, `itbms: 12.00`, `total: 112.00` (tasa inválida en Panamá fuera de `0/7/10/15%`) | Error `INCONSISTENT_TAX_RATE` en `itbms` | Error `INCONSISTENT_TAX_RATE` en `itbms` | PASS |
 | 27 | `Validate_InconsistentInvoiceDates` (Vencimiento) | Inconsistencia de fechas | `fechaEmision: "2026-06-10"`, `fechaVencimiento: "2026-06-01"` | Error `INCONSISTENT_INVOICE_DATES` en `fechaVencimiento` | Error `INCONSISTENT_INVOICE_DATES` en `fechaVencimiento` | PASS |
 | 28 | `Validate_InconsistentInvoiceDates` (Emisión futura) | Valor fuera de límites | `fechaEmision: "2026-12-01"` (posterior a fecha de referencia) | Error `INCONSISTENT_INVOICE_DATES` en `fechaEmision` | Error `INCONSISTENT_INVOICE_DATES` en `fechaEmision` | PASS |
 
@@ -111,3 +111,20 @@
 | 63 | `MrzParser_InvalidIcaoCheckDigitDetected` | Fase 3 | Línea MRZ con fecha o número alterado cuyo dígito verificador ICAO no cuadra | Error `INVALID_MRZ_CHECKSUM` | PASS |
 | 64 | `LocalPdfTextExtractor_ExtractsFieldsFromNativePdf` | Fase 4 | Factura electrónica PDF nativa con texto seleccionable (sin JSON manual) | Extrae `numeroFactura`, `rucEmisor`, `cufe`, `subtotal`, `itbms`, `total` y valida | PASS |
 | 65 | `DemoClient_UploadFlowEndToEndManualChecklist` | Fase 2–4 | Carga Drag & Drop (PDF factura y Anverso/Reverso cédula) en `Veridoc.DemoClient` | Muestra vista previa, autocompletado PDF, `RiskScore`, `SHA-256`, alertas forenses y tabla de errores | MANUAL |
+
+---
+
+### 4.4. Sistema Centralizado de Retroalimentación (`FeedbackSystemTests.cs` — 11 ejecuciones xUnit)
+
+| # | Método / Caso de Prueba | Categoría | Escenario / Entrada | Resultado Esperado | Estado |
+| :-: | :--- | :--- | :--- | :--- | :-: |
+| 66 | `ApiErrorFactory_Create_ReturnsCategoryAndActionHintFromCatalog` | Feedback Backend | Creación de `ApiErrorResponseDto` para `FILE_TOO_LARGE` | Incluye `category = "file"`, mensaje amigable y `actionHint` | PASS |
+| 67 | `FeedbackMessages_UnknownCode_ReturnsSafeFallbackEntry` | Feedback Backend | Código no catalogado (`UNEXPECTED_CODE_XYZ`) | Respaldo seguro `category = "system"` sin texto técnico | PASS |
+| 68 | `FeedbackMessages_FileMessages_UseFriendlySlotLabels` (2 casos) | Feedback Backend | Campos `file` y `backFile` en mensajes de error | Usa etiquetas amigables (`adjunto`, `del reverso`) sin nombres internos | PASS |
+| 69 | `GlobalExceptionMiddleware_HistoryWithoutDatabase_Returns503` | Resiliencia BD | `GET /api/validations/history` sin `DbContext` | `HTTP 503` (`DATABASE_UNAVAILABLE`, `category = "connection"`) | PASS |
+| 70 | `ApiKeyAuthMiddleware_MissingKey_ReturnsAuthCategoryAndActionHint` | Seguridad / Feedback | Petición sin `X-Api-Key` | `HTTP 401` (`MISSING_API_KEY`, `category = "auth"`, `actionHint`) | PASS |
+| 71 | `ValidateDocumentWithFile_EmptyFile_Returns400WithFriendlyFeedback` | Multipart / Feedback | Archivo vacío (`0 bytes`) | `HTTP 400` (`EMPTY_FILE`, `category = "file"`) | PASS |
+| 72 | `ValidateDocumentWithFile_SpoofedPdf_Returns415WithFriendlyFeedback` | Multipart / Seguridad | Texto plano renombrado a `.pdf` | `HTTP 415` (`UNSUPPORTED_FILE_SIGNATURE`, `category = "file"`) | PASS |
+| 73 | `ValidateDocumentWithFile_CorruptPdf_Returns400WithFriendlyFeedback` | Multipart / Forense | Cabecera `%PDF-1.7` con cuerpo dañado | `HTTP 400` (`CORRUPT_FILE`, `category = "file"`) | PASS |
+| 74 | `ValidateDocumentWithFile_OversizedFile_Returns413WithFriendlyFeedback` | Multipart / Límites | Archivo de `10 MB + 1 byte` | `HTTP 413` (`FILE_TOO_LARGE`, `category = "file"`) | PASS |
+| 75 | `ValidateDocumentWithFile_MalformedDocumentJson_Returns400` | Multipart / Datos | `documentJson` truncado/inválido | `HTTP 400` (`INVALID_JSON_FORMAT`, `category = "data"`) | PASS |

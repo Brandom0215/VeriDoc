@@ -67,93 +67,73 @@
 
 ### Tareas Técnicas Paso a Paso
 
-- [ ] **2.1. Ajuste Seguro de Límites HTTP (`Program.cs` y `ValidationsController.cs`)**
-  - **Punto crítico:** En `Program.cs`, ajustar `kestrel.Limits.MaxRequestBodySize` a `10_485_760` (10 MB) para permitir el endpoint multipart, y garantizar que `POST /api/validations` conserve explícitamente `[RequestSizeLimit(65_536)]` (64 KB) para no debilitar las rutas JSON.
-  - Configurar `FormOptions` (`MultipartBodyLengthLimit = 10_485_760`).
+- [x] **2.1. Ajuste Seguro de Límites HTTP (`Program.cs` y `ValidationsController.cs`)**
+  - **Punto crítico:** En `Program.cs`, ajustar `kestrel.Limits.MaxRequestBodySize` a `10_551_296` (~10 MB) para permitir el endpoint multipart, y garantizar que `POST /api/validations` conserve explícitamente `[RequestSizeLimit(65_536)]` (64 KB) para no debilitar las rutas JSON.
+  - Configurar `FormOptions` (`MultipartBodyLengthLimit = 10_551_296`).
 
-- [ ] **2.2. Contratos DTO v2.0 y Extensión del Esquema SQL**
+- [x] **2.2. Contratos DTO v2.0 y Extensión del Esquema SQL**
   - Crear `DTOs/ForensicsReportDto.cs`, `DTOs/ValidationWarningDto.cs` y extender `DTOs/ValidationResponseDto.cs` con `RiskLevel` (`Low`/`Medium`/`High`), `RiskScore` (`0–100`), `Forensics` y `Warnings` (sin romper los campos v1.0).
   - Crear entidad `Models/ReporteForense.cs` y extender `Validacion.cs` (`TotalAdvertencias`, `NivelRiesgo`, `PuntajeRiesgo`) y `DetalleError.cs` (`Severidad`).
   - Actualizar `VeridocDbContext.cs` y `DbInitializer.cs` con `CREATE TABLE IF NOT EXISTS public.reportes_forenses` y `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`.
 
-- [ ] **2.3. Motor Forense en RAM (`Forensics/`)**
+- [x] **2.3. Motor Forense en RAM (`Forensics/`)**
   - Crear `Forensics/MagicBytesValidator.cs`: valida firmas reales (`%PDF-`, JPEG `FF D8 FF`, PNG `89 50 4E 47`) antes de invocar cualquier parser; rechaza con `HTTP 415` (`UNSUPPORTED_FILE_SIGNATURE`).
-  - Crear `Forensics/FileForensicsService.cs` (`IFileForensicsService`):
-    - Lee el `IFormFile` en `MemoryStream` descartable (`using`).
-    - Calcula `SHA-256` exacto y consulta `huellas_documentales` (`DUPLICATE_EXACT_FILE`).
-    - Extrae metadatos `EXIF/XMP/PDF` (`Creator`, `Producer`, `Software`, `CreationDate`/`ModDate`) y clasifica software sospechoso:
-      - Editores visuales de alto riesgo (`Adobe Photoshop`, `GIMP`, `CorelDRAW`) → `Warning` + `+50` riesgo (`High`).
-      - Procesadores intermedios (`iLovePDF`, `Canva`, `Smallpdf`) → `Warning` + `+35` riesgo (`Medium`, sin falso rechazo duro).
-    - Calcula `pHash` (64 bits) sobre imágenes y compara distancia de Hamming `<= 5` bits contra `huellas_documentales` del mismo tipo documental (`DUPLICATE_VISUAL_DOCUMENT`).
+  - Extra implementado (PR #11): escáner de malware en RAM (`EicarDemoMalwareScannerService` / `ClamAvMalwareScannerService`) e inspector de contenido activo PDF (`PdfActiveContentInspector`).
+  - Crear `Forensics/FileForensicsService.cs` (`IFileForensicsService`): `MemoryStream` descartable, `SHA-256` exacto (`DUPLICATE_EXACT_FILE`), metadatos `EXIF/XMP/PDF` (`High`/`Medium` sin falso rechazo duro) y `pHash` 64 bits con distancia de Hamming `<= 5` (`DUPLICATE_VISUAL_DOCUMENT`).
 
-- [ ] **2.4. Endpoint Multipart (`ValidationsController.cs` + `ValidationService.cs`)**
-  - Implementar `POST /api/validations/with-file` (`[Consumes("multipart/form-data")]`, `[RequestSizeLimit(10_485_760)]`) aceptando `documentType`, `documentJson` (opcional en Fase 4), `file` (principal/anverso) y `backFile` (reverso opcional para cédula).
-  - Orquestar: Validación archivo → Forense en RAM → Reglas de negocio → Cálculo `RiskScore`/`RiskLevel` → Persistencia sin PII ni binarios.
+- [x] **2.4. Endpoint Multipart (`ValidationsController.cs` + `ValidationService.cs`)**
+  - Implementar `POST /api/validations/with-file` (`[Consumes("multipart/form-data")]`, `[RequestSizeLimit(10_551_296)]`) aceptando `documentType`, `documentJson`, `file` y `backFile`.
 
-- [ ] **2.5. Nueva Interfaz de Carga en `Veridoc.DemoClient/`**
-  - Actualizar `index.html`, `styles.css` y `app.js` (y revisar la meta CSP para permitir `img-src 'self' blob: data:` en vistas previas locales):
-    - Añadir pestaña **"Subir Archivo (PDF / Imagen)"** junto a *Formulario* y *JSON Directo*.
-    - Zona **Drag & Drop**: 1 archivo para `factura_comercial`; **2 ranuras (Anverso + Reverso QR/MRZ)** para `cedula_identidad`, con validación UI básica (`<= 10 MB`, extensión permitida) y vista previa.
-    - Nuevo **Panel Forense** en la columna derecha: Semáforo de Riesgo (`Low`/`Medium`/`High` + barra `0–100`), `SHA-256`, `pHash`, software detectado, tablas separadas de `Errors` vs `Warnings`, bloque de estado QR/MRZ/CUFE e historial expandible.
+- [x] **2.5. Nueva Interfaz de Carga en `Veridoc.DemoClient/`**
+  - Rediseño limpio y modular (`js/config.js`, `js/feedback/`, `js/api/`, `js/ui/`, `js/app.js`) con Drag & Drop (1 ranura Factura / 2 ranuras Anverso-Reverso Cédula), panel forense, estado de seguridad/lectura automática, enlace seguro a DGI y `SHA-256` en detalles técnicos.
 
-- [ ] **2.6. Pruebas de Fase 2 (`Veridoc.Tests/`)**
-  - Crear `FileForensicsTests.cs` cubriendo casos `#52` a `#58` (PDF falso con bytes `MZ`, archivo > 10 MB, SHA-256 duplicado, EXIF Photoshop `High`, PDF iLovePDF `Medium` con `isValid = true`, duplicado visual pHash Hamming `<= 5`, PDF limpio `Low` sin escritura en disco).
-  - Validar manualmente el Checklist `#65` en navegador contra `Veridoc.API`.
-  - **Gate de salida:** `dotnet test Veridoc.slnx` 100 % PASS.
+- [x] **2.6. Pruebas de Fase 2 (`Veridoc.Tests/`)**
+  - `FileForensicsTests.cs` cubriendo casos `#52` a `#58`, malware EICAR y PDF con contenido activo.
+  - **Gate de salida:** `dotnet test` 100 % PASS.
 
 ---
 
 ## FASE 3 — Decodificación QR / MRZ y Cruce Anti-Alteración
 
 **Meta:** Decodificar QR de Facturas SFEP y QR/MRZ TD1 de Cédulas en el reverso, validando dígitos verificadores ICAO y cruzando los datos contra los declarados.  
-**Pruebas objetivo:** Casos `#59` a `#63` (**+5 pruebas** → ~63 totales).
+**Pruebas objetivo:** Casos `#59` a `#63`.
 
-### Paquete NuGet a Instalar en `Veridoc.API`
+### Paquete NuGet Instalado en `Veridoc.API`
 - `ZXing.Net.Bindings.ImageSharp.V3` (decodificación QR/2D 100 % multiplataforma sobre `ImageSharp`).
 
 ### Tareas Técnicas Paso a Paso
 
-- [ ] **3.1. Parser MRZ TD1 — Estándar ICAO 9303 (`Extraction/MrzTd1Parser.cs`)**
-  - Parsear las 3 líneas de 30 caracteres del formato TD1 (número de documento, fecha nacimiento, sexo, fecha expiración, nacionalidad, apellidos y nombres).
-  - Implementar validación matemática de **Check Digits ICAO (pesos 7-3-1 módulo 10)** → reportar `INVALID_MRZ_CHECKSUM` si cualquier dígito fue alterado.
+- [x] **3.1. Parser MRZ TD1 — Estándar ICAO 9303 (`Extraction/MrzTd1Parser.cs`)**
+  - Parseo de 3 líneas de 30 caracteres y validación de los 4 dígitos de control ICAO (pesos 7-3-1 módulo 10 → `INVALID_MRZ_CHECKSUM`).
 
-- [ ] **3.2. Decodificador QR (`Extraction/QrAndMrzExtractorService.cs`)**
-  - Leer QR desde imagen (JPG/PNG) o imágenes embebidas en PDF (vía `PdfPig`) usando `ZXing.Net` + `ImageSharp`.
-  - Para **Factura SFEP:** extraer URL del QR, validar host `dgi-fep.mef.gob.pa`, extraer `chFE` (CUFE) y decodificar RUC/fecha/número embebidos.
-  - Para **Cédula (reverso):** extraer payload de QR trasero y/o texto MRZ TD1.
-  - **Degradación limpia:** si la foto está borrosa y no logra leer QR/MRZ, marcar `qrDecoded: false` / `mrzDecoded: false` como advertencia informativa, **nunca lanzar HTTP 500**.
+- [x] **3.2. Decodificador QR (`Extraction/QrAndMrzExtractorService.cs`, `Extraction/QrPayloadParser.cs`)**
+  - Lectura de QR desde JPG/PNG o imágenes embebidas en PDF con degradación limpia ante fotos borrosas (sin HTTP 500).
 
-- [ ] **3.3. Servicio de Cruce Anti-Alteración (`Extraction/CrossCheckService.cs`)**
-  - **Factura:** comparar RUC emisor, número de factura, fecha y/o total declarados contra los datos decodificados del QR/CUFE → `QR_DATA_MISMATCH` (`isValid = false`, `High`).
-  - **Cédula:** comparar `numeroCedula` (exacto tras normalización), `fechaNacimiento` (exacto) y nombre/apellidos (normalizado sin tildes con tolerancia menor a ruido OCR) entre frente/declarado y reverso QR/MRZ → `IDENTITY_CROSSCHECK_MISMATCH` (`isValid = false`, `High`).
+- [x] **3.3. Servicio de Cruce Anti-Alteración (`Extraction/CrossCheckService.cs`)**
+  - Cruce de factura (`QR_DATA_MISMATCH`) y de cédula con distancia de Levenshtein (`IDENTITY_CROSSCHECK_MISMATCH`).
 
-- [ ] **3.4. Integración y Pruebas de Fase 3**
-  - Conectar `QrAndMrzExtractorService` y `CrossCheckService` dentro del flujo de `POST /api/validations/with-file` y poblar `forensics.qrDecoded`, `forensics.mrzDecoded` y `forensics.crossCheckMatched`.
-  - Crear `QrAndMrzExtractionTests.cs` cubriendo casos `#59` a `#63`.
-  - **Gate de salida:** `dotnet test Veridoc.slnx` 100 % PASS.
+- [x] **3.4. Integración y Pruebas de Fase 3**
+  - `QrAndMrzExtractionTests.cs` cubriendo casos `#59` a `#63` en verde.
 
 ---
 
 ## FASE 4 — Extracción Automática PDF Nativo y Puertos Externos
 
 **Meta:** Permitir subir una factura electrónica PDF nativa sin digitar manualmente el JSON y dejar listos los puertos desacoplados para OCR Cloud y PAC/DGI.  
-**Pruebas objetivo:** Caso `#64` (**64+ pruebas automatizadas** + Checklist `#65` verificado).
+**Pruebas objetivo:** Caso `#64` + sistema de Feedback (`102/102` pruebas totales PASS en Release).
 
 ### Tareas Técnicas Paso a Paso
 
-- [ ] **4.1. Puertos Desacoplados (`Extraction/`)**
-  - Crear interfaz `Extraction/IOcrExtractionProvider.cs` (para futura conexión a Azure Document Intelligence / AWS Textract en imágenes escaneadas).
-  - Crear interfaz `Extraction/IDgiVerificationClient.cs` (para futura consulta oficial de CUFE vía PAC autorizado, sin scraping contra CAPTCHA).
+- [x] **4.1. Puertos Desacoplados (`Extraction/`)**
+  - `IOcrExtractionProvider` (`NullOcrExtractionProvider`) e `IDgiVerificationClient` (`NullDgiVerificationClient`).
 
-- [ ] **4.2. Extractor de Texto PDF Nativo (`Extraction/LocalPdfTextExtractor.cs`)**
-  - Usar `UglyToad.PdfPig` para extraer texto seleccionable de facturas electrónicas PDF digitales (CAFE) y parsear `numeroFactura`, `rucEmisor`, `cufe`, `fechaEmision`, `subtotal`, `itbms`, `total` y `moneda`.
-  - Si en `POST /api/validations/with-file` no se envía `documentJson`, construir automáticamente el documento a partir del texto extraído del PDF y ejecutar todo el pipeline de reglas + cruce QR/CUFE.
+- [x] **4.2. Extractor de Texto PDF Nativo (`Extraction/LocalPdfTextExtractor.cs`)**
+  - Extracción en RAM de `numeroFactura`, `rucEmisor`, `dv`, `cufe`, `qrUrl`, `fechaEmision`, `subtotal`, `itbms`, `total` y `moneda` + autocompletado en `Veridoc.DemoClient` (`extractedDocument` solo en respuesta HTTP, nunca persistido).
 
-- [ ] **4.3. Cierre, CI y Actualización Documental Final**
-  - Implementar Caso `#64` (`LocalPdfTextExtractorTests.cs`).
-  - Actualizar `.github/workflows/dotnet-ci.yml` y `README.md` con el nuevo conteo real de pruebas y el flujo v2.0.
-  - Actualizar la carpeta `documents/entrega/` (Documento Visión, Documento General, Diagramas y Banco de Preguntas) para reflejar todo lo implementado en v2.0.
-  - **Gate final:** `dotnet build Veridoc.slnx --configuration Release` + `dotnet test Veridoc.slnx` 100 % PASS.
+- [x] **4.3. Cierre, CI y Actualización Documental del Repositorio**
+  - `LocalPdfTextExtractorTests.cs` (Caso `#64`) y `FeedbackSystemTests.cs` (11 pruebas) verificados en Release (`102/102` PASS en `558 ms`).
+  - `README.md`, `Veridoc_Matriz_Casos_De_Prueba.md` y `.github/workflows/dotnet-ci.yml` sincronizados.
+- [x] **4.4. Actualización final de `documents/entrega/` (Fase D) y verificación End-to-End en vivo (Fase E: `9/9` escenarios HTTP + seguridad PDF/EICAR PASS; catálogo vivo: `9` reglas cédula + `11` reglas factura = `20` reglas).**
 
 ---
 
