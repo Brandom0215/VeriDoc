@@ -102,9 +102,10 @@ El endpoint `POST /api/validations/with-file` procesa archivos PDF e imágenes *
 docker compose up -d
 ```
 
-### Paso 2: Iniciar `Veridoc.API`
-Configure su clave `Authentication:ApiKey` en un archivo local excluido de Git (`appsettings.Development.json`, User Secrets o variables de entorno) e inicie desde Visual Studio (F5) o terminal:
+### Paso 2: Configurar credenciales locales e iniciar `Veridoc.API`
+Copie la plantilla `Veridoc.API/appsettings.Development.example.json` a `Veridoc.API/appsettings.Development.json` (ignorado en Git) y coloque la URL de Supabase (`PostgreSqlConnection`), `Authentication:ApiKey` y `Security:FingerprintHmacKey`:
 ```powershell
+Copy-Item Veridoc.API/appsettings.Development.example.json Veridoc.API/appsettings.Development.json
 dotnet run --project Veridoc.API
 ```
 - URL HTTP local por defecto: `http://localhost:5197`
