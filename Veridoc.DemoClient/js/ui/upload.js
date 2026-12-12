@@ -78,7 +78,7 @@
         if (!zone) return;
 
         input.value = "";
-        preview.innerHTML = "";
+        preview.replaceChildren();
         preview.classList.add("hidden");
         empty.classList.remove("hidden");
         zone.classList.remove("has-file");
@@ -248,6 +248,16 @@
     function getFiles() {
         return { ...attachedFiles };
     }
+
+    // Libera URLs temporales de vista previa al cerrar o recargar la pestaña
+    global.addEventListener("beforeunload", () => {
+        Object.keys(previewUrls).forEach((slot) => {
+            if (previewUrls[slot]) {
+                URL.revokeObjectURL(previewUrls[slot]);
+                previewUrls[slot] = null;
+            }
+        });
+    });
 
     VeriDoc.uploadUi = {
         bindDropzone,

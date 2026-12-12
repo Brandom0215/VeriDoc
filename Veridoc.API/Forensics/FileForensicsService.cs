@@ -1,11 +1,8 @@
 using System.Numerics;
 using System.Text;
-using CoenM.ImageHash;
-using CoenM.ImageHash.HashAlgorithms;
 using MetadataExtractor;
 using Microsoft.AspNetCore.Http;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
+using SkiaSharp;
 using UglyToad.PdfPig;
 using Veridoc.API.Data;
 using Veridoc.API.DTOs;
@@ -23,6 +20,7 @@ public class FileForensicsService : IFileForensicsService
 {
     private const int MaxImageDimension = 12_000;
     private const long MaxImagePixels = 64_000_000;
+    private const int MaxPdfPages = 20;
     private const int PerceptualHashHammingThreshold = 5;
 
     private static readonly string[] DefaultHighRiskSoftware =
@@ -51,7 +49,6 @@ public class FileForensicsService : IFileForensicsService
     private readonly string[] _highRiskSoftware;
     private readonly string[] _mediumRiskSoftware;
     private readonly bool _failClosedOnScannerError;
-    private readonly PerceptualHash _perceptualHash = new();
 
     /// <summary>
     /// Inicializa una nueva instancia de <see cref="FileForensicsService"/>.
@@ -321,19 +318,18 @@ public class FileForensicsService : IFileForensicsService
 
         if (mimeType == "application/pdf")
         {
-            if (!TryInspectPdfInRam(
-                    fileBytes,
-                    out detectedSoftware,
-                    out IReadOnlyList<string> activeContentIndicators,
-                    out string? pdfFailure))
+            PdfInspectionOutcome pdfOutcome = InspectPdfInRam(fileBytes);
+            if (pdfOutcome.RejectionStatusCode.HasValue)
             {
                 return SingleFileOutcome.Reject(
-                    StatusCodes.Status400BadRequest,
-                    FeedbackCodes.CorruptFile,
-                    pdfFailure ?? "El archivo PDF está dañado o no se pudo leer.");
+                    pdfOutcome.RejectionStatusCode.Value,
+                    pdfOutcome.RejectionErrorCode!,
+                    pdfOutcome.RejectionMessage!);
             }
 
-            if (activeContentIndicators.Count > 0)
+            detectedSoftware = pdfOutcome.DetectedSoftware;
+
+            if (pdfOutcome.ActiveContentIndicators.Count > 0)
             {
                 errors.Add(new ValidationErrorDto
                 {
@@ -344,10 +340,34 @@ public class FileForensicsService : IFileForensicsService
                 riskScore = 100;
                 hasSecurityBlock = true;
             }
+
+            if (pdfOutcome.HasIncrementalUpdates)
+            {
+                warnings.Add(new ValidationWarningDto
+                {
+                    Field = $"{fieldName}.metadata",
+                    Code = FeedbackCodes.ForensicPdfIncrementalUpdate,
+                    Severity = "Medium",
+                    Message = "El PDF contiene múltiples revisiones incrementales (posible edición posterior a su creación)."
+                });
+                riskScore += 25;
+            }
+
+            if (pdfOutcome.HasDateModificationAnomaly)
+            {
+                warnings.Add(new ValidationWarningDto
+                {
+                    Field = $"{fieldName}.metadata",
+                    Code = FeedbackCodes.ForensicPdfDateMismatch,
+                    Severity = "Medium",
+                    Message = "La fecha de modificación del PDF es posterior a su fecha de creación original."
+                });
+                riskScore += 20;
+            }
         }
         else
         {
-            ImageInspectionOutcome imgOutcome = await InspectImageInRamAsync(fileBytes, cancellationToken);
+            ImageInspectionOutcome imgOutcome = InspectImageInRam(fileBytes);
             if (imgOutcome.RejectionStatusCode.HasValue)
             {
                 return SingleFileOutcome.Reject(
@@ -421,19 +441,20 @@ public class FileForensicsService : IFileForensicsService
         };
     }
 
-    private bool TryInspectPdfInRam(
-        byte[] pdfBytes,
-        out string? detectedSoftware,
-        out IReadOnlyList<string> activeContentIndicators,
-        out string? failureMessage)
+    private PdfInspectionOutcome InspectPdfInRam(byte[] pdfBytes)
     {
-        detectedSoftware = null;
-        activeContentIndicators = Array.Empty<string>();
-        failureMessage = null;
-
         try
         {
             using var document = PdfDocument.Open(pdfBytes);
+
+            if (document.NumberOfPages > MaxPdfPages)
+            {
+                return PdfInspectionOutcome.Reject(
+                    StatusCodes.Status400BadRequest,
+                    FeedbackCodes.PdfPageLimitExceeded,
+                    FeedbackMessages.Get(FeedbackCodes.PdfPageLimitExceeded).Message);
+            }
+
             var candidates = new List<string>();
 
             if (!string.IsNullOrWhiteSpace(document.Information?.Producer))
@@ -455,26 +476,125 @@ public class FileForensicsService : IFileForensicsService
                 }
             }
 
-            detectedSoftware = SelectBestSoftwareSummary(candidates);
-            activeContentIndicators = PdfActiveContentInspector.Inspect(document);
-            return true;
+            string? detectedSoftware = SelectBestSoftwareSummary(candidates);
+            IReadOnlyList<string> activeContentIndicators = PdfActiveContentInspector.Inspect(document);
+            bool hasIncrementalUpdates = CountPdfEofMarkers(pdfBytes) > 1;
+            bool hasDateAnomaly = HasPdfModificationDateAnomaly(
+                document.Information?.CreationDate,
+                document.Information?.ModifiedDate);
+
+            return new PdfInspectionOutcome
+            {
+                DetectedSoftware = detectedSoftware,
+                ActiveContentIndicators = activeContentIndicators,
+                HasIncrementalUpdates = hasIncrementalUpdates,
+                HasDateModificationAnomaly = hasDateAnomaly
+            };
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "El archivo PDF no pudo abrirse estructuralmente en PdfPig.");
-            failureMessage = "El archivo PDF está dañado o protegido con contraseña.";
+            return PdfInspectionOutcome.Reject(
+                StatusCodes.Status400BadRequest,
+                FeedbackCodes.CorruptFile,
+                "El archivo PDF está dañado o protegido con contraseña.");
+        }
+    }
+
+    private static int CountPdfEofMarkers(ReadOnlySpan<byte> pdfBytes)
+    {
+        ReadOnlySpan<byte> marker = "%%EOF"u8;
+        int count = 0;
+        int index = 0;
+
+        while (index <= pdfBytes.Length - marker.Length)
+        {
+            int found = pdfBytes[index..].IndexOf(marker);
+            if (found < 0)
+            {
+                break;
+            }
+
+            count++;
+            index += found + marker.Length;
+        }
+
+        return count;
+    }
+
+    private static bool HasPdfModificationDateAnomaly(string? rawCreationDate, string? rawModifiedDate)
+    {
+        if (!TryParsePdfDate(rawCreationDate, out DateTimeOffset created) ||
+            !TryParsePdfDate(rawModifiedDate, out DateTimeOffset modified))
+        {
+            return false;
+        }
+
+        return modified > created.AddMinutes(5);
+    }
+
+    private static bool TryParsePdfDate(string? raw, out DateTimeOffset result)
+    {
+        result = default;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        string trimmed = raw.Trim();
+        if (trimmed.StartsWith("D:", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed[2..];
+        }
+
+        // Formato estándar PDF: YYYYMMDDHHmmSS (14 dígitos base)
+        string digitsOnly = new string(trimmed.TakeWhile(char.IsDigit).ToArray());
+        if (digitsOnly.Length < 8)
+        {
+            return false;
+        }
+
+        string padded = digitsOnly.Length >= 14
+            ? digitsOnly[..14]
+            : digitsOnly.PadRight(14, '0');
+
+        if (!int.TryParse(padded[..4], out int year) ||
+            !int.TryParse(padded[4..6], out int month) ||
+            !int.TryParse(padded[6..8], out int day) ||
+            !int.TryParse(padded[8..10], out int hour) ||
+            !int.TryParse(padded[10..12], out int minute) ||
+            !int.TryParse(padded[12..14], out int second))
+        {
+            return false;
+        }
+
+        try
+        {
+            result = new DateTimeOffset(year, month, day, hour, minute, second, TimeSpan.Zero);
+            return true;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
             return false;
         }
     }
 
-    private async Task<ImageInspectionOutcome> InspectImageInRamAsync(byte[] imageBytes, CancellationToken cancellationToken)
+    private ImageInspectionOutcome InspectImageInRam(byte[] imageBytes)
     {
-        // 1. Verificar dimensiones antes de decodificar píxeles (protección contra bombas de descompresión)
+        // 1. Verificar dimensiones en cabecera antes de decodificar píxeles (protección contra bombas de descompresión)
         try
         {
-            await using var identifyStream = new MemoryStream(imageBytes, writable: false);
-            ImageInfo info = await Image.IdentifyAsync(identifyStream, cancellationToken);
+            using var headerStream = new MemoryStream(imageBytes, writable: false);
+            using SKCodec? codec = SKCodec.Create(headerStream);
+            if (codec is null)
+            {
+                return ImageInspectionOutcome.Reject(
+                    StatusCodes.Status400BadRequest,
+                    FeedbackCodes.CorruptFile,
+                    "La imagen está dañada y no pudo leerse.");
+            }
 
+            SKImageInfo info = codec.Info;
             long totalPixels = (long)info.Width * info.Height;
             if (info.Width <= 0 || info.Height <= 0 ||
                 info.Width > MaxImageDimension || info.Height > MaxImageDimension ||
@@ -501,9 +621,16 @@ public class FileForensicsService : IFileForensicsService
         // 3. Calcular pHash de 64 bits en memoria
         try
         {
-            await using var hashStream = new MemoryStream(imageBytes, writable: false);
-            using Image<Rgba32> image = await Image.LoadAsync<Rgba32>(hashStream, cancellationToken);
-            ulong hash = _perceptualHash.Hash(image);
+            using SKBitmap? bitmap = SKBitmap.Decode(imageBytes);
+            if (bitmap is null)
+            {
+                return ImageInspectionOutcome.Reject(
+                    StatusCodes.Status400BadRequest,
+                    FeedbackCodes.CorruptFile,
+                    "La imagen está dañada y no pudo procesarse.");
+            }
+
+            ulong hash = PerceptualHashCalculator.Compute64BitHash(bitmap);
             string hashHex = hash.ToString("x16");
             long hashBits = unchecked((long)hash);
 
@@ -695,6 +822,25 @@ public class FileForensicsService : IFileForensicsService
         public ValidatedFileBuffer? SafeBuffer { get; init; }
 
         public static SingleFileOutcome Reject(int statusCode, string errorCode, string message) =>
+            new()
+            {
+                RejectionStatusCode = statusCode,
+                RejectionErrorCode = errorCode,
+                RejectionMessage = message
+            };
+    }
+
+    private sealed class PdfInspectionOutcome
+    {
+        public int? RejectionStatusCode { get; init; }
+        public string? RejectionErrorCode { get; init; }
+        public string? RejectionMessage { get; init; }
+        public string? DetectedSoftware { get; init; }
+        public IReadOnlyList<string> ActiveContentIndicators { get; init; } = Array.Empty<string>();
+        public bool HasIncrementalUpdates { get; init; }
+        public bool HasDateModificationAnomaly { get; init; }
+
+        public static PdfInspectionOutcome Reject(int statusCode, string errorCode, string message) =>
             new()
             {
                 RejectionStatusCode = statusCode,

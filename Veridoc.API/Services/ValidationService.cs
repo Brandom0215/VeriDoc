@@ -38,6 +38,7 @@ public class ValidationService : IValidationService
     private readonly ILocalPdfTextExtractor _localPdfTextExtractor;
     private readonly IOcrExtractionProvider _ocrExtractionProvider;
     private readonly IDgiVerificationClient _dgiVerificationClient;
+    private readonly IDocumentRelevanceInspector _documentRelevanceInspector;
     private readonly bool _requirePersistence;
 
     /// <summary>
@@ -55,6 +56,7 @@ public class ValidationService : IValidationService
     /// <param name="localPdfTextExtractor">Extractor opcional de texto seleccionable para facturas PDF nativas (Fase 4).</param>
     /// <param name="ocrExtractionProvider">Proveedor opcional de OCR Cloud para documentos escaneados (Fase 4).</param>
     /// <param name="dgiVerificationClient">Cliente opcional para verificación futura de CUFE vía PAC autorizado (Fase 4).</param>
+    /// <param name="documentRelevanceInspector">Inspector opcional para detectar fotos o PDFs ajenos a cédulas/facturas.</param>
     public ValidationService(
         IEnumerable<IDocumentValidator> validators,
         ILogger<ValidationService> logger,
@@ -67,7 +69,8 @@ public class ValidationService : IValidationService
         ICrossCheckService? crossCheckService = null,
         ILocalPdfTextExtractor? localPdfTextExtractor = null,
         IOcrExtractionProvider? ocrExtractionProvider = null,
-        IDgiVerificationClient? dgiVerificationClient = null)
+        IDgiVerificationClient? dgiVerificationClient = null,
+        IDocumentRelevanceInspector? documentRelevanceInspector = null)
     {
         _validatorsByType = validators.ToDictionary(
             v => v.DocumentType,
@@ -89,6 +92,9 @@ public class ValidationService : IValidationService
             NullLogger<LocalPdfTextExtractor>.Instance);
         _ocrExtractionProvider = ocrExtractionProvider ?? new NullOcrExtractionProvider();
         _dgiVerificationClient = dgiVerificationClient ?? new NullDgiVerificationClient();
+        _documentRelevanceInspector = documentRelevanceInspector ?? new DocumentRelevanceInspector(
+            NullLogger<DocumentRelevanceInspector>.Instance,
+            configuration);
 
         // Si RequirePersistence es true (valor por defecto cuando se inyecta un DbContext en pruebas de persistencia),
         // un fallo de conexión a PostgreSQL lanzará excepción para devolver HTTP 500 controlado.
@@ -357,6 +363,20 @@ public class ValidationService : IValidationService
             forensicsResult.Report.QrDecoded = extraction.QrDecoded;
             forensicsResult.Report.MrzDecoded = extraction.MrzDecoded;
             forensicsResult.Report.CrossCheckMatched = crossCheck.CrossCheckMatched;
+
+            // Verificación de relevancia documental: rechaza fotos o PDFs ajenos a cédulas/facturas
+            if (forensicsResult.PrimaryBuffer is not null)
+            {
+                DocumentRelevanceOutcome relevance = _documentRelevanceInspector.Inspect(
+                    validator.DocumentType,
+                    forensicsResult.PrimaryBuffer,
+                    forensicsResult.BackBuffer,
+                    extraction,
+                    forensicsResult.Report.AutoExtracted);
+
+                errors.AddRange(relevance.Errors);
+                riskScore = Math.Clamp(riskScore + relevance.RiskScoreIncrement, 0, 100);
+            }
 
             // Puerto futuro PAC/DGI: solo consulta si hay integración configurada explícitamente
             if (_dgiVerificationClient.IsConfigured &&

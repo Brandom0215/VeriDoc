@@ -5,20 +5,14 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
+using SkiaSharp;
 using Veridoc.API.Controllers;
-using Veridoc.API.Data;
 using Veridoc.API.DTOs;
 using Veridoc.API.Extraction;
 using Veridoc.API.Forensics;
-using Veridoc.API.Models;
 using Veridoc.API.Services;
 using Veridoc.API.Validators;
 using Xunit;
-using ZXing;
-using ZXing.Common;
-using ZXing.QrCode;
 
 namespace Veridoc.Tests;
 
@@ -29,36 +23,6 @@ namespace Veridoc.Tests;
 /// </summary>
 public class QrAndMrzExtractionTests
 {
-    private sealed class InMemoryFingerprintStore : IDocumentFingerprintStore
-    {
-        public List<HuellaDocumental> Records { get; } = new();
-
-        public Task<bool> ExistsAsync(string tipoHuella, string valorHash, CancellationToken cancellationToken = default)
-        {
-            bool exists = Records.Any(r =>
-                string.Equals(r.TipoHuella, tipoHuella, StringComparison.Ordinal) &&
-                string.Equals(r.ValorHash, valorHash, StringComparison.Ordinal));
-            return Task.FromResult(exists);
-        }
-
-        public Task<IReadOnlyList<long>> GetPerceptualHashBitsAsync(string codigoTipoDocumento, CancellationToken cancellationToken = default)
-        {
-            IReadOnlyList<long> hashes = Records
-                .Where(r => r.TipoHuella == "IMAGE_PHASH" &&
-                            string.Equals(r.CodigoTipoDocumento, codigoTipoDocumento, StringComparison.OrdinalIgnoreCase) &&
-                            r.ValorPHashBits.HasValue)
-                .Select(r => r.ValorPHashBits!.Value)
-                .ToList();
-            return Task.FromResult(hashes);
-        }
-
-        public Task SaveAsync(HuellaDocumental huella, CancellationToken cancellationToken = default)
-        {
-            Records.Add(huella);
-            return Task.CompletedTask;
-        }
-    }
-
     private static ValidationsController CreateController()
     {
         var store = new InMemoryFingerprintStore();
@@ -106,15 +70,8 @@ public class QrAndMrzExtractionTests
         };
     }
 
-    private static IFormFile CreateFormFile(byte[] bytes, string fileName, string contentType)
-    {
-        var stream = new MemoryStream(bytes);
-        return new FormFile(stream, 0, bytes.Length, "file", fileName)
-        {
-            Headers = new HeaderDictionary(),
-            ContentType = contentType
-        };
-    }
+    private static IFormFile CreateFormFile(byte[] bytes, string fileName, string contentType) =>
+        TestSupport.CreateFormFile(bytes, fileName, contentType);
 
     /// <summary>Genera un CUFE SFEP sintético de 66 caracteres con RUC, fecha y número fiscal embebidos.</summary>
     private static string BuildSyntheticSfepCufe(string rucCompactDigits, string dv2, string yyyymmdd, string invoiceDigits)
@@ -158,44 +115,13 @@ public class QrAndMrzExtractionTests
     }
 
     /// <summary>Genera una imagen PNG en RAM con un código QR real legible por ZXing.</summary>
-    private static byte[] RenderQrPng(string payload, int size = 320)
-    {
-        var writer = new QRCodeWriter();
-        BitMatrix matrix = writer.encode(payload, BarcodeFormat.QR_CODE, size, size);
-
-        using var image = new Image<Rgba32>(matrix.Width, matrix.Height, Color.White);
-        for (int y = 0; y < matrix.Height; y++)
-        {
-            for (int x = 0; x < matrix.Width; x++)
-            {
-                if (matrix[x, y])
-                {
-                    image[x, y] = Color.Black;
-                }
-            }
-        }
-
-        using var ms = new MemoryStream();
-        image.SaveAsPng(ms);
-        return ms.ToArray();
-    }
+    private static byte[] RenderQrPng(string payload, int size = 320) =>
+        TestSupport.RenderQrPng(payload, size);
 
     /// <summary>Genera un PDF sintético válido con una imagen JPEG de QR embebida (/DCTDecode).</summary>
     private static byte[] BuildPdfWithEmbeddedQrJpeg(string payload, string? extraCatalogAction = null)
     {
-        byte[] qrPng = RenderQrPng(payload, 280);
-        byte[] qrJpeg;
-        int width;
-        int height;
-
-        using (Image<Rgba32> img = Image.Load<Rgba32>(qrPng))
-        {
-            width = img.Width;
-            height = img.Height;
-            using var jpgMs = new MemoryStream();
-            img.SaveAsJpeg(jpgMs, new SixLabors.ImageSharp.Formats.Jpeg.JpegEncoder { Quality = 95 });
-            qrJpeg = jpgMs.ToArray();
-        }
+        byte[] qrJpeg = TestSupport.RenderQrJpeg(payload, 280, out int width, out int height);
 
         using var pdf = new MemoryStream();
         var offsets = new List<long>();
@@ -240,23 +166,24 @@ public class QrAndMrzExtractionTests
 
     private static byte[] BuildPatternJpeg(int seed)
     {
-        using var image = new Image<Rgba32>(160, 160);
-        for (int y = 0; y < image.Height; y++)
+        using var bitmap = new SKBitmap(160, 160, SKColorType.Bgra8888, SKAlphaType.Premul);
+        var pixels = new SKColor[160 * 160];
+        for (int y = 0; y < 160; y++)
         {
-            for (int x = 0; x < image.Width; x++)
+            int rowOffset = y * 160;
+            for (int x = 0; x < 160; x++)
             {
                 bool stripe = seed % 2 == 0
                     ? ((x / 16 + y / 32) % 2 == 0)
                     : ((x / 8 - y / 12 + 20) % 3 == 0);
 
                 byte baseVal = stripe ? (byte)(70 + (seed * 35) % 120) : (byte)(210 - (seed * 25) % 90);
-                image[x, y] = new Rgba32(baseVal, (byte)((baseVal + x) % 256), (byte)((baseVal + y) % 256));
+                pixels[rowOffset + x] = new SKColor(baseVal, (byte)((baseVal + x) % 256), (byte)((baseVal + y) % 256));
             }
         }
 
-        using var ms = new MemoryStream();
-        image.SaveAsJpeg(ms);
-        return ms.ToArray();
+        bitmap.Pixels = pixels;
+        return TestSupport.EncodeBitmap(bitmap, SKEncodedImageFormat.Jpeg, 90);
     }
 
     /// <summary>

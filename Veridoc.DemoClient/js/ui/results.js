@@ -3,6 +3,43 @@
     "use strict";
 
     const VeriDoc = (global.VeriDoc = global.VeriDoc || {});
+    let domCache = null;
+
+    // Cachea los nodos fijos del panel derecho para evitar búsquedas repetidas en el DOM
+    function getDom() {
+        if (domCache) return domCache;
+        domCache = {
+            emptyState: document.getElementById("emptyResultState"),
+            activeState: document.getElementById("activeResultState"),
+            summaryCard: document.getElementById("resultSummaryCard"),
+            verdictBadge: document.getElementById("verdictBadge"),
+            resultTitle: document.getElementById("resultTitle"),
+            resultDescription: document.getElementById("resultDescription"),
+            resultHint: document.getElementById("resultHint"),
+            resultActions: document.getElementById("resultActions"),
+            forensicsCard: document.getElementById("forensicsCard"),
+            riskBadge: document.getElementById("riskBadge"),
+            riskBarFill: document.getElementById("riskBarFill"),
+            forensicSoftware: document.getElementById("forensicSoftware"),
+            forensicCrossCheck: document.getElementById("forensicCrossCheck"),
+            forensicSecurity: document.getElementById("forensicSecurity"),
+            forensicAutoExtract: document.getElementById("forensicAutoExtract"),
+            dgiVerifyRow: document.getElementById("dgiVerifyRow"),
+            dgiBtn: document.getElementById("btnVerifyDgi"),
+            errorsSection: document.getElementById("errorsSection"),
+            errorsBody: document.getElementById("errorsTableBody"),
+            errorCount: document.getElementById("errorCountText"),
+            warningsSection: document.getElementById("warningsSection"),
+            warningsBody: document.getElementById("warningsTableBody"),
+            warningCount: document.getElementById("warningCountText"),
+            correlationId: document.getElementById("correlationIdText"),
+            shaRow: document.getElementById("forensicSha256Row"),
+            shaText: document.getElementById("forensicSha256Text"),
+            jsonViewer: document.getElementById("responseJsonViewer"),
+            copyRefBtn: document.getElementById("btnCopyReference")
+        };
+        return domCache;
+    }
 
     function clearFieldErrors(container) {
         if (!container) return;
@@ -34,42 +71,36 @@
     }
 
     function resetPanel() {
-        document.getElementById("emptyResultState").classList.remove("hidden");
-        document.getElementById("activeResultState").classList.add("hidden");
+        const ui = getDom();
+        ui.emptyState.classList.remove("hidden");
+        ui.activeState.classList.add("hidden");
     }
 
     function setVerdictCard(feedback, hooks) {
-        const card = document.getElementById("resultSummaryCard");
-        const badge = document.getElementById("verdictBadge");
-        const title = document.getElementById("resultTitle");
-        const desc = document.getElementById("resultDescription");
-        const hintEl = document.getElementById("resultHint");
-        const actionsEl = document.getElementById("resultActions");
+        const ui = getDom();
 
-        card.className = `verdict-card state-${feedback.tone}`;
-        badge.textContent = feedback.badge;
-        title.textContent = feedback.title;
-        desc.textContent = feedback.message;
+        ui.summaryCard.className = `verdict-card state-${feedback.tone}`;
+        ui.verdictBadge.textContent = feedback.badge;
+        ui.resultTitle.textContent = feedback.title;
+        ui.resultDescription.textContent = feedback.message;
 
         if (feedback.hint) {
-            hintEl.textContent = feedback.hint;
-            hintEl.classList.remove("hidden");
+            ui.resultHint.textContent = feedback.hint;
+            ui.resultHint.classList.remove("hidden");
         } else {
-            hintEl.textContent = "";
-            hintEl.classList.add("hidden");
+            ui.resultHint.textContent = "";
+            ui.resultHint.classList.add("hidden");
         }
 
-        actionsEl.innerHTML = "";
+        ui.resultActions.replaceChildren();
         if (feedback.action === "retry" && hooks.onRetry) {
-            const btn = createActionButton("Reintentar", hooks.onRetry);
-            actionsEl.appendChild(btn);
-            actionsEl.classList.remove("hidden");
+            ui.resultActions.appendChild(createActionButton("Reintentar", hooks.onRetry));
+            ui.resultActions.classList.remove("hidden");
         } else if (feedback.action === "settings" && hooks.onOpenSettings) {
-            const btn = createActionButton("Abrir configuración", hooks.onOpenSettings);
-            actionsEl.appendChild(btn);
-            actionsEl.classList.remove("hidden");
+            ui.resultActions.appendChild(createActionButton("Abrir configuración", hooks.onOpenSettings));
+            ui.resultActions.classList.remove("hidden");
         } else {
-            actionsEl.classList.add("hidden");
+            ui.resultActions.classList.add("hidden");
         }
     }
 
@@ -99,8 +130,7 @@
             fragment.appendChild(tr);
         });
 
-        tbody.innerHTML = "";
-        tbody.appendChild(fragment);
+        tbody.replaceChildren(fragment);
     }
 
     // Verifica que la URL pertenezca por HTTPS al portal oficial de la DGI antes de habilitar enlace externo
@@ -126,92 +156,80 @@
     }
 
     function renderForensics(riskLevel, riskScore, forensics, officialDgiUrl) {
-        const card = document.getElementById("forensicsCard");
-        const badge = document.getElementById("riskBadge");
-        const bar = document.getElementById("riskBarFill");
-        const softwareEl = document.getElementById("forensicSoftware");
-        const crossEl = document.getElementById("forensicCrossCheck");
-        const securityEl = document.getElementById("forensicSecurity");
-        const autoExtractEl = document.getElementById("forensicAutoExtract");
-        const dgiRow = document.getElementById("dgiVerifyRow");
-        const dgiBtn = document.getElementById("btnVerifyDgi");
-
+        const ui = getDom();
         const score = typeof riskScore === "number" ? Math.max(0, Math.min(100, riskScore)) : 0;
         const level = (riskLevel || "Low").toLowerCase();
         const labels = { low: "Riesgo bajo", medium: "Riesgo medio", high: "Riesgo alto" };
 
-        badge.textContent = labels[level] || "Riesgo bajo";
-        badge.className = `risk-badge risk-${level}`;
+        ui.riskBadge.textContent = labels[level] || "Riesgo bajo";
+        ui.riskBadge.className = `risk-badge risk-${level}`;
 
-        bar.style.width = `${score}%`;
-        bar.className = `risk-bar-fill ${level === "medium" ? "fill-medium" : level === "high" ? "fill-high" : ""}`;
+        ui.riskBarFill.style.width = `${score}%`;
+        ui.riskBarFill.className = `risk-bar-fill ${level === "medium" ? "fill-medium" : level === "high" ? "fill-high" : ""}`;
 
-        softwareEl.textContent = (forensics && forensics.detectedSoftware) || "Sin edición detectada";
+        ui.forensicSoftware.textContent = (forensics && forensics.detectedSoftware) || "Sin edición detectada";
 
         if (forensics && typeof forensics.crossCheckMatched === "boolean") {
-            crossEl.textContent = forensics.crossCheckMatched ? "Los datos coinciden" : "Se encontraron diferencias";
+            ui.forensicCrossCheck.textContent = forensics.crossCheckMatched ? "Los datos coinciden" : "Se encontraron diferencias";
         } else if (forensics && (forensics.qrDecoded || forensics.mrzDecoded)) {
-            crossEl.textContent = "Código leído correctamente";
+            ui.forensicCrossCheck.textContent = "Código leído correctamente";
         } else {
-            crossEl.textContent = "No aplica";
+            ui.forensicCrossCheck.textContent = "No aplica";
         }
 
-        securityEl.textContent = formatMalwareStatus(forensics && forensics.malwareScanStatus);
-        autoExtractEl.textContent = forensics && forensics.autoExtracted
-            ? "Datos leídos del PDF"
-            : "Ingreso manual";
-
-        if (officialDgiUrl) {
-            dgiBtn.href = officialDgiUrl;
-            dgiRow.classList.remove("hidden");
-        } else {
-            dgiBtn.href = "#";
-            dgiRow.classList.add("hidden");
+        if (ui.forensicSecurity) {
+            ui.forensicSecurity.textContent = formatMalwareStatus(forensics && forensics.malwareScanStatus);
         }
 
-        card.classList.remove("hidden");
+        if (ui.forensicAutoExtract) {
+            ui.forensicAutoExtract.textContent = forensics && forensics.autoExtracted
+                ? "Datos leídos del PDF"
+                : "Ingreso manual";
+        }
+
+        if (ui.dgiBtn && ui.dgiVerifyRow) {
+            if (officialDgiUrl) {
+                ui.dgiBtn.href = officialDgiUrl;
+                ui.dgiVerifyRow.classList.remove("hidden");
+            } else {
+                ui.dgiBtn.href = "#";
+                ui.dgiVerifyRow.classList.add("hidden");
+            }
+        }
+
+        ui.forensicsCard.classList.remove("hidden");
     }
 
     function updateTechnicalDetails(apiResult) {
-        const refEl = document.getElementById("correlationIdText");
-        const jsonEl = document.getElementById("responseJsonViewer");
-        const copyBtn = document.getElementById("btnCopyReference");
-        const shaRow = document.getElementById("forensicSha256Row");
-        const shaText = document.getElementById("forensicSha256Text");
-
+        const ui = getDom();
         const refId = apiResult.correlationId || "";
-        refEl.textContent = refId || "Sin referencia";
-        copyBtn.classList.toggle("hidden", !refId);
+        ui.correlationId.textContent = refId || "Sin referencia";
+        ui.copyRefBtn.classList.toggle("hidden", !refId);
 
         const sha256 = apiResult.data && apiResult.data.forensics && apiResult.data.forensics.fileSha256;
-        if (sha256) {
-            shaText.textContent = sha256;
-            shaRow.classList.remove("hidden");
-        } else {
-            shaText.textContent = "—";
-            shaRow.classList.add("hidden");
+        if (ui.shaText && ui.shaRow) {
+            if (sha256) {
+                ui.shaText.textContent = sha256;
+                ui.shaRow.classList.remove("hidden");
+            } else {
+                ui.shaText.textContent = "—";
+                ui.shaRow.classList.add("hidden");
+            }
         }
 
-        jsonEl.textContent = JSON.stringify(apiResult.data || {}, null, 2);
+        ui.jsonViewer.textContent = JSON.stringify(apiResult.data || {}, null, 2);
     }
 
     function renderOutcome(apiResult, hooks = {}) {
-        document.getElementById("emptyResultState").classList.add("hidden");
-        document.getElementById("activeResultState").classList.remove("hidden");
+        const ui = getDom();
+        ui.emptyState.classList.add("hidden");
+        ui.activeState.classList.remove("hidden");
 
-        const forensicsCard = document.getElementById("forensicsCard");
-        const errorsSection = document.getElementById("errorsSection");
-        const errorsBody = document.getElementById("errorsTableBody");
-        const errorCountEl = document.getElementById("errorCountText");
-        const warningsSection = document.getElementById("warningsSection");
-        const warningsBody = document.getElementById("warningsTableBody");
-        const warningCountEl = document.getElementById("warningCountText");
-
-        forensicsCard.classList.add("hidden");
-        errorsSection.classList.add("hidden");
-        warningsSection.classList.add("hidden");
-        errorsBody.innerHTML = "";
-        warningsBody.innerHTML = "";
+        ui.forensicsCard.classList.add("hidden");
+        ui.errorsSection.classList.add("hidden");
+        ui.warningsSection.classList.add("hidden");
+        ui.errorsBody.replaceChildren();
+        ui.warningsBody.replaceChildren();
 
         updateTechnicalDetails(apiResult);
 
@@ -242,16 +260,16 @@
             }
 
             if (errors.length > 0) {
-                errorCountEl.textContent = String(errors.length);
-                errorsSection.classList.remove("hidden");
-                renderFindings(errors, errorsBody);
+                ui.errorCount.textContent = String(errors.length);
+                ui.errorsSection.classList.remove("hidden");
+                renderFindings(errors, ui.errorsBody);
                 applyFieldErrors(errors);
             }
 
             if (warnings.length > 0) {
-                warningCountEl.textContent = String(warnings.length);
-                warningsSection.classList.remove("hidden");
-                renderFindings(warnings, warningsBody);
+                ui.warningCount.textContent = String(warnings.length);
+                ui.warningsSection.classList.remove("hidden");
+                renderFindings(warnings, ui.warningsBody);
             }
             return;
         }

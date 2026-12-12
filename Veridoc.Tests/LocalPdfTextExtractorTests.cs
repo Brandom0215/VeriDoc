@@ -5,20 +5,14 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
+using SkiaSharp;
 using Veridoc.API.Controllers;
-using Veridoc.API.Data;
 using Veridoc.API.DTOs;
 using Veridoc.API.Extraction;
 using Veridoc.API.Forensics;
-using Veridoc.API.Models;
 using Veridoc.API.Services;
 using Veridoc.API.Validators;
 using Xunit;
-using ZXing;
-using ZXing.Common;
-using ZXing.QrCode;
 
 namespace Veridoc.Tests;
 
@@ -29,30 +23,6 @@ namespace Veridoc.Tests;
 /// </summary>
 public class LocalPdfTextExtractorTests
 {
-    private sealed class InMemoryFingerprintStore : IDocumentFingerprintStore
-    {
-        public List<HuellaDocumental> Records { get; } = new();
-
-        public Task<bool> ExistsAsync(string tipoHuella, string valorHash, CancellationToken cancellationToken = default) =>
-            Task.FromResult(Records.Any(r =>
-                string.Equals(r.TipoHuella, tipoHuella, StringComparison.Ordinal) &&
-                string.Equals(r.ValorHash, valorHash, StringComparison.Ordinal)));
-
-        public Task<IReadOnlyList<long>> GetPerceptualHashBitsAsync(string codigoTipoDocumento, CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<long>>(Records
-                .Where(r => r.TipoHuella == "IMAGE_PHASH" &&
-                            string.Equals(r.CodigoTipoDocumento, codigoTipoDocumento, StringComparison.OrdinalIgnoreCase) &&
-                            r.ValorPHashBits.HasValue)
-                .Select(r => r.ValorPHashBits!.Value)
-                .ToList());
-
-        public Task SaveAsync(HuellaDocumental huella, CancellationToken cancellationToken = default)
-        {
-            Records.Add(huella);
-            return Task.CompletedTask;
-        }
-    }
-
     private sealed class StubOcrProvider : IOcrExtractionProvider
     {
         private readonly Dictionary<string, object?> _fields;
@@ -129,15 +99,8 @@ public class LocalPdfTextExtractorTests
         };
     }
 
-    private static IFormFile CreateFormFile(byte[] bytes, string fileName, string contentType)
-    {
-        var stream = new MemoryStream(bytes);
-        return new FormFile(stream, 0, bytes.Length, "file", fileName)
-        {
-            Headers = new HeaderDictionary(),
-            ContentType = contentType
-        };
-    }
+    private static IFormFile CreateFormFile(byte[] bytes, string fileName, string contentType) =>
+        TestSupport.CreateFormFile(bytes, fileName, contentType);
 
     private static string BuildSyntheticSfepCufe(string rucCompactDigits, string dv2, string yyyymmdd, string invoiceDigits)
     {
@@ -148,29 +111,8 @@ public class LocalPdfTextExtractorTests
         return cufe;
     }
 
-    private static byte[] RenderQrJpeg(string payload, out int width, out int height)
-    {
-        var writer = new QRCodeWriter();
-        BitMatrix matrix = writer.encode(payload, BarcodeFormat.QR_CODE, 260, 260);
-        width = matrix.Width;
-        height = matrix.Height;
-
-        using var image = new Image<Rgba32>(width, height, Color.White);
-        for (int y = 0; y < height; y++)
-        {
-            for (int x = 0; x < width; x++)
-            {
-                if (matrix[x, y])
-                {
-                    image[x, y] = Color.Black;
-                }
-            }
-        }
-
-        using var ms = new MemoryStream();
-        image.SaveAsJpeg(ms, new SixLabors.ImageSharp.Formats.Jpeg.JpegEncoder { Quality = 95 });
-        return ms.ToArray();
-    }
+    private static byte[] RenderQrJpeg(string payload, out int width, out int height) =>
+        TestSupport.RenderQrJpeg(payload, 260, out width, out height);
 
     /// <summary>
     /// Construye un PDF nativo válido con texto seleccionable y, opcionalmente, un QR embebido y/o acción de catálogo.
@@ -265,10 +207,11 @@ public class LocalPdfTextExtractorTests
 
     private static byte[] BuildSimpleImageJpeg()
     {
-        using var img = new Image<Rgba32>(120, 120, Color.LightGray);
-        using var ms = new MemoryStream();
-        img.SaveAsJpeg(ms);
-        return ms.ToArray();
+        using var bitmap = new SKBitmap(120, 120, SKColorType.Bgra8888, SKAlphaType.Premul);
+        var pixels = new SKColor[120 * 120];
+        Array.Fill(pixels, SKColors.LightGray);
+        bitmap.Pixels = pixels;
+        return TestSupport.EncodeBitmap(bitmap, SKEncodedImageFormat.Jpeg, 90);
     }
 
     /// <summary>

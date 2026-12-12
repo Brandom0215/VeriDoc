@@ -4,9 +4,14 @@
 
     const VeriDoc = (global.VeriDoc = global.VeriDoc || {});
 
-    function renderErrorBox(container, feedback, onRetry, onOpenSettings) {
-        container.innerHTML = "";
+    function renderEmptyNote(container, message) {
+        const p = document.createElement("p");
+        p.className = "empty-note";
+        p.textContent = message;
+        container.replaceChildren(p);
+    }
 
+    function renderErrorBox(container, feedback, onRetry, onOpenSettings) {
         const box = document.createElement("div");
         box.className = `state-message state-msg-${feedback.tone}`;
 
@@ -36,12 +41,24 @@
             box.appendChild(btn);
         }
 
-        container.appendChild(box);
+        container.replaceChildren(box);
+    }
+
+    function buildTableHeader(columns) {
+        const thead = document.createElement("thead");
+        const tr = document.createElement("tr");
+        columns.forEach((label) => {
+            const th = document.createElement("th");
+            th.textContent = label;
+            tr.appendChild(th);
+        });
+        thead.appendChild(tr);
+        return thead;
     }
 
     async function loadHistory(baseUrl, apiKey, callbacks = {}) {
         const container = document.getElementById("historyContent");
-        container.innerHTML = '<p class="empty-note">Cargando historial...</p>';
+        renderEmptyNote(container, "Cargando historial...");
 
         const headers = apiKey ? { "X-Api-Key": apiKey } : {};
         const result = await VeriDoc.apiClient.request(baseUrl, "/api/validations/history?limit=20", {
@@ -62,7 +79,7 @@
 
         const records = result.data;
         if (!Array.isArray(records) || records.length === 0) {
-            container.innerHTML = '<p class="empty-note">Todavía no hay validaciones registradas.</p>';
+            renderEmptyNote(container, "Todavía no hay validaciones registradas.");
             return;
         }
 
@@ -70,18 +87,7 @@
         tableBox.className = "table-box";
         const table = document.createElement("table");
         table.className = "clean-table";
-
-        table.innerHTML = `
-            <thead>
-                <tr>
-                    <th>#</th>
-                    <th>Documento</th>
-                    <th>Resultado</th>
-                    <th>Observaciones</th>
-                    <th>Fecha</th>
-                </tr>
-            </thead>
-        `;
+        table.appendChild(buildTableHeader(["#", "Documento", "Resultado", "Observaciones", "Fecha"]));
 
         const tbody = document.createElement("tbody");
         const fragment = document.createDocumentFragment();
@@ -115,13 +121,12 @@
         tbody.appendChild(fragment);
         table.appendChild(tbody);
         tableBox.appendChild(table);
-        container.innerHTML = "";
-        container.appendChild(tableBox);
+        container.replaceChildren(tableBox);
     }
 
     async function loadRulesCatalog(baseUrl, apiKey, callbacks = {}) {
         const container = document.getElementById("catalogContent");
-        container.innerHTML = '<p class="empty-note">Cargando reglas...</p>';
+        renderEmptyNote(container, "Cargando reglas...");
 
         const headers = apiKey ? { "X-Api-Key": apiKey } : {};
         const result = await VeriDoc.apiClient.request(baseUrl, "/api/validations/document-types", {
@@ -142,7 +147,7 @@
 
         const groups = Array.isArray(result.data) ? result.data : [];
         if (groups.length === 0) {
-            container.innerHTML = '<p class="empty-note">No hay reglas disponibles para mostrar.</p>';
+            renderEmptyNote(container, "No hay reglas disponibles para mostrar.");
             return;
         }
 
@@ -177,8 +182,7 @@
             grid.appendChild(card);
         });
 
-        container.innerHTML = "";
-        container.appendChild(grid);
+        container.replaceChildren(grid);
     }
 
     VeriDoc.viewsUi = {

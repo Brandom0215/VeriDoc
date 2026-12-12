@@ -131,21 +131,33 @@
             input.name = field.name;
             input.type = field.type || "text";
             if (field.step) input.step = field.step;
+            if (input.type === "text") {
+                input.maxLength = field.maxLength || VeriDoc.config.LIMITS.maxTextLength;
+            }
             input.placeholder = field.placeholder || "";
 
             if (Object.prototype.hasOwnProperty.call(initialData, field.name) && initialData[field.name] !== null) {
-                input.value = initialData[field.name];
+                const initialText = String(initialData[field.name]);
+                input.value = input.type === "text" ? initialText.slice(0, input.maxLength) : initialText;
             }
 
             const errorSpan = document.createElement("span");
             errorSpan.id = `error_${field.name}`;
             errorSpan.className = "field-error hidden";
 
-            // Limpia el aviso del campo apenas el usuario empieza a corregirlo
+            // Valida en vivo el límite máximo de 30 caracteres y limpia avisos al corregir
             input.addEventListener("input", () => {
-                input.classList.remove("input-invalid");
-                errorSpan.textContent = "";
-                errorSpan.classList.add("hidden");
+                const maxLen = input.type === "text" ? (field.maxLength || VeriDoc.config.LIMITS.maxTextLength) : 0;
+                if (maxLen > 0 && input.value.length > maxLen) {
+                    input.value = input.value.slice(0, maxLen);
+                    input.classList.add("input-invalid");
+                    errorSpan.textContent = `Máximo ${maxLen} caracteres permitidos.`;
+                    errorSpan.classList.remove("hidden");
+                } else {
+                    input.classList.remove("input-invalid");
+                    errorSpan.textContent = "";
+                    errorSpan.classList.add("hidden");
+                }
                 syncFormToRawJson();
             });
 

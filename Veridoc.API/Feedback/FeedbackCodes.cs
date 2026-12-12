@@ -25,6 +25,7 @@ public static class FeedbackCodes
     public const string UnsupportedFileSignature = "UNSUPPORTED_FILE_SIGNATURE";
     public const string CorruptFile = "CORRUPT_FILE";
     public const string ImageDimensionsExceeded = "IMAGE_DIMENSIONS_EXCEEDED";
+    public const string PdfPageLimitExceeded = "PDF_PAGE_LIMIT_EXCEEDED";
 
     // Seguridad y análisis forense
     public const string MalwareDetected = "MALWARE_DETECTED";
@@ -34,6 +35,9 @@ public static class FeedbackCodes
     public const string DuplicateExactFile = "DUPLICATE_EXACT_FILE";
     public const string DuplicateVisualDocument = "DUPLICATE_VISUAL_DOCUMENT";
     public const string ForensicEditingSoftwareDetected = "FORENSIC_EDITING_SOFTWARE_DETECTED";
+    public const string ForensicPdfIncrementalUpdate = "FORENSIC_PDF_INCREMENTAL_UPDATE";
+    public const string ForensicPdfDateMismatch = "FORENSIC_PDF_DATE_MISMATCH";
+    public const string UnrelatedDocumentContent = "UNRELATED_DOCUMENT_CONTENT";
 
     // Reglas y extracción
     public const string RequiredField = "REQUIRED_FIELD";

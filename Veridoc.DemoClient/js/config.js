@@ -6,6 +6,7 @@
 
     const LIMITS = {
         maxFileBytes: 10 * 1024 * 1024, // 10 MB por archivo
+        maxTextLength: 30, // Máximo de caracteres en espacios de texto
         healthTimeoutMs: 6000,
         requestTimeoutMs: 15000,
         uploadTimeoutMs: 25000
@@ -47,6 +48,8 @@
         "backFile.metadata": "Archivo del reverso",
         "file.security": "Revisión de seguridad",
         "backFile.security": "Revisión de seguridad",
+        "file.content": "Contenido del archivo",
+        "backFile.content": "Contenido del reverso",
         mrz: "Zona de lectura del reverso"
     };
 
@@ -75,7 +78,7 @@
             { name: "itbms", label: "ITBMS", type: "number", step: "0.01", placeholder: "7.00" },
             { name: "total", label: "Total", type: "number", step: "0.01", placeholder: "107.00" },
             { name: "moneda", label: "Moneda", type: "text", placeholder: "USD" },
-            { name: "cufe", label: "Código CUFE (opcional)", type: "text", placeholder: "FE01...", optional: true }
+            { name: "cufe", label: "Código CUFE (opcional)", type: "text", placeholder: "FE01...", optional: true, maxLength: 66 }
         ]
     };
 

@@ -77,6 +77,10 @@ public static class FeedbackMessages
             "file",
             "La imagen tiene dimensiones demasiado grandes.",
             "Reduce el tamaño de la imagen y vuelve a intentarlo."),
+        [FeedbackCodes.PdfPageLimitExceeded] = new(
+            "file",
+            "El archivo PDF supera el máximo de 20 páginas permitido.",
+            "Sube únicamente las páginas correspondientes al documento."),
 
         // Seguridad y disponibilidad
         [FeedbackCodes.MalwareScannerUnavailable] = new(
