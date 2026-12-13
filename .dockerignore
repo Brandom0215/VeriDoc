@@ -1,0 +1,17 @@
+.git
+.gitignore
+.vs
+.vscode
+.idea
+agent/
+documents/
+postman/
+Veridoc.DemoClient/
+Veridoc.Tests/
+**/bin/
+**/obj/
+**/appsettings.Development.json
+**/appsettings.Local.json
+.env
+*.user
+*.log

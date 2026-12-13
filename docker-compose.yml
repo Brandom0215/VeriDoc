@@ -1,0 +1,27 @@
+# =============================================================================
+# VeriDoc — Contenedor de Entorno Limpio para Veridoc.API (.NET 10)
+# Conecta directamente a PostgreSQL 16 en Supabase usando variables de ".env".
+# Uso:
+#   1. Copy-Item .env.example .env  (y pega tu URL de Supabase en POSTGRES_CONNECTION_STRING)
+#   2. docker compose up --build -d
+# =============================================================================
+
+services:
+  veridoc-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: veridoc-api
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__PostgreSqlConnection: ${POSTGRES_CONNECTION_STRING}
+      Authentication__ApiKey: ${VERIDOC_API_KEY}
+      Authentication__AdminApiKey: ${VERIDOC_ADMIN_API_KEY}
+      Security__FingerprintHmacKey: ${VERIDOC_HMAC_KEY}
+      Database__RequirePersistence: ${VERIDOC_REQUIRE_PERSISTENCE:-true}
+      MalwareScanning__Enabled: "true"
+      MalwareScanning__Provider: "EicarDemo"
+    ports:
+      - "${API_PORT:-5197}:8080"

@@ -19,6 +19,11 @@ public class RuleMetadataDto
     /// Explicación detallada de la condición que verifica esta regla.
     /// </summary>
     public string Description { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Indica si la regla se encuentra activa en el catálogo (sincronizado con PostgreSQL cuando hay conexión).
+    /// </summary>
+    public bool Active { get; set; } = true;
 }
 
 /// <summary>

@@ -140,8 +140,10 @@ public class ValidationService : IValidationService
             return missingDocumentResponse;
         }
 
+        HashSet<string> disabledRules = await GetDisabledRuleCodesAsync(validator.DocumentType, cancellationToken);
+
         (List<ValidationErrorDto> errors, FingerprintCandidate? fingerprint) =
-            await EvaluateDocumentRulesAndHmacAsync(validator, request.Document.Value, correlationId, cancellationToken);
+            await EvaluateDocumentRulesAndHmacAsync(validator, request.Document.Value, disabledRules, correlationId, cancellationToken);
 
         var warnings = new List<ValidationWarningDto>();
         int riskScore = 0;
@@ -165,7 +167,7 @@ public class ValidationService : IValidationService
                     request.Document.Value,
                     extraction);
 
-                errors.AddRange(crossCheck.Errors);
+                errors.AddRange(crossCheck.Errors.Where(e => !disabledRules.Contains(e.Code)));
                 warnings.AddRange(crossCheck.Warnings);
                 riskScore = Math.Clamp(riskScore + crossCheck.RiskScoreIncrement, 0, 100);
                 jsonForensics = new ForensicsReportDto
@@ -321,10 +323,12 @@ public class ValidationService : IValidationService
             }
         }
 
+        HashSet<string> disabledRules = await GetDisabledRuleCodesAsync(validator.DocumentType, cancellationToken);
+
         if (parsedDocument.HasValue)
         {
             (List<ValidationErrorDto> ruleErrors, FingerprintCandidate? candidate) =
-                await EvaluateDocumentRulesAndHmacAsync(validator, parsedDocument.Value, correlationId, cancellationToken);
+                await EvaluateDocumentRulesAndHmacAsync(validator, parsedDocument.Value, disabledRules, correlationId, cancellationToken);
 
             errors.AddRange(ruleErrors);
             businessFingerprint = candidate;
@@ -356,7 +360,7 @@ public class ValidationService : IValidationService
                 parsedDocument,
                 extraction);
 
-            errors.AddRange(crossCheck.Errors);
+            errors.AddRange(crossCheck.Errors.Where(e => !disabledRules.Contains(e.Code)));
             warnings.AddRange(crossCheck.Warnings);
             riskScore = Math.Clamp(riskScore + crossCheck.RiskScoreIncrement, 0, 100);
 
@@ -485,6 +489,74 @@ public class ValidationService : IValidationService
     }
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<DocumentTypeMetadataDto>> GetSupportedDocumentTypesAsync(
+        CancellationToken cancellationToken = default)
+    {
+        IReadOnlyList<DocumentTypeMetadataDto> inMemoryCatalog = GetSupportedDocumentTypes();
+        if (_dbContext is null)
+        {
+            return inMemoryCatalog;
+        }
+
+        try
+        {
+            // Consulta liviana para reflejar cambios hechos con PATCH en reglas_validacion sin romper el modo sin BD
+            var persistedRules = await _dbContext.ReglasValidacion
+                .AsNoTracking()
+                .Include(r => r.TipoDocumento)
+                .Where(r => r.TipoDocumento != null)
+                .Select(r => new
+                {
+                    DocumentType = r.TipoDocumento!.Codigo,
+                    r.Codigo,
+                    r.Descripcion,
+                    r.Activa
+                })
+                .ToListAsync(cancellationToken);
+
+            var overridesByKey = persistedRules.ToDictionary(
+                r => $"{r.DocumentType.ToLowerInvariant()}|{r.Codigo.ToUpperInvariant()}",
+                r => r);
+
+            return inMemoryCatalog
+                .Select(doc => new DocumentTypeMetadataDto
+                {
+                    DocumentType = doc.DocumentType,
+                    DisplayName = doc.DisplayName,
+                    ExpectedFields = doc.ExpectedFields,
+                    Rules = doc.Rules.Select(rule =>
+                    {
+                        string key = $"{doc.DocumentType.ToLowerInvariant()}|{rule.Code.ToUpperInvariant()}";
+                        if (overridesByKey.TryGetValue(key, out var persisted))
+                        {
+                            return new RuleMetadataDto
+                            {
+                                Code = rule.Code,
+                                Name = rule.Name,
+                                Description = persisted.Descripcion,
+                                Active = persisted.Activa
+                            };
+                        }
+
+                        return new RuleMetadataDto
+                        {
+                            Code = rule.Code,
+                            Name = rule.Name,
+                            Description = rule.Description,
+                            Active = rule.Active
+                        };
+                    }).ToList()
+                })
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "No fue posible sincronizar reglas_validacion desde PostgreSQL; se devuelve el catálogo base en memoria.");
+            return inMemoryCatalog;
+        }
+    }
+
+    /// <inheritdoc />
     public async Task<IReadOnlyList<ValidationHistoryItemDto>> GetValidationHistoryAsync(
         int limit = 20,
         CancellationToken cancellationToken = default)
@@ -531,6 +603,167 @@ public class ValidationService : IValidationService
                     Message = d.Mensaje
                 }).ToList()
         }).ToList();
+    }
+
+    /// <inheritdoc />
+    public async Task<ValidationDetailDto?> GetValidationByIdAsync(
+        int id,
+        CancellationToken cancellationToken = default)
+    {
+        if (_dbContext is null)
+        {
+            throw new DatabaseUnavailableException("El contexto de base de datos no está configurado.");
+        }
+
+        Validacion? record;
+        try
+        {
+            record = await _dbContext.Validaciones
+                .AsNoTracking()
+                .Include(v => v.DetallesError)
+                .Include(v => v.ReporteForense)
+                .Include(v => v.HuellasDocumentales)
+                .FirstOrDefaultAsync(v => v.Id == id, cancellationToken);
+        }
+        catch (NpgsqlException ex)
+        {
+            throw new DatabaseUnavailableException("No fue posible consultar la validación en la base de datos.", ex);
+        }
+
+        if (record is null)
+        {
+            return null;
+        }
+
+        return new ValidationDetailDto
+        {
+            Id = record.Id,
+            DocumentType = record.CodigoTipoDocumento,
+            IsValid = record.EsValido,
+            ErrorCount = record.TotalErrores,
+            WarningCount = record.TotalAdvertencias,
+            RiskLevel = record.NivelRiesgo,
+            RiskScore = record.PuntajeRiesgo,
+            CorrelationId = record.CorrelationId,
+            ValidatedAtUtc = record.FechaValidacionUtc,
+            FingerprintCount = record.HuellasDocumentales.Count,
+            Errors = record.DetallesError
+                .Where(d => string.Equals(d.Severidad, "Error", StringComparison.OrdinalIgnoreCase))
+                .Select(d => new ValidationErrorDto
+                {
+                    Field = d.Campo,
+                    Code = d.CodigoRegla,
+                    Message = d.Mensaje
+                }).ToList(),
+            Warnings = record.DetallesError
+                .Where(d => !string.Equals(d.Severidad, "Error", StringComparison.OrdinalIgnoreCase))
+                .Select(d => new ValidationWarningDto
+                {
+                    Field = d.Campo,
+                    Code = d.CodigoRegla,
+                    Severity = d.Severidad,
+                    Message = d.Mensaje
+                }).ToList(),
+            Forensics = record.ReporteForense is null
+                ? null
+                : new ForensicsReportDto
+                {
+                    DetectedMimeType = record.ReporteForense.TipoMimeReal,
+                    FileSizeBytes = record.ReporteForense.TamanoBytes,
+                    DetectedSoftware = record.ReporteForense.SoftwareDetectado,
+                    QrDecoded = record.ReporteForense.QrDecodificado,
+                    MrzDecoded = record.ReporteForense.MrzDecodificado,
+                    CrossCheckMatched = record.ReporteForense.CruceCoincidente
+                }
+        };
+    }
+
+    /// <inheritdoc />
+    public async Task<RuleCatalogItemDto?> UpdateRuleMetadataAsync(
+        string documentType,
+        string ruleCode,
+        UpdateRuleRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        if (_dbContext is null)
+        {
+            throw new DatabaseUnavailableException("El contexto de base de datos no está configurado.");
+        }
+
+        string normalizedType = documentType.Trim().ToLowerInvariant();
+        string normalizedRule = ruleCode.Trim().ToUpperInvariant();
+
+        try
+        {
+            ReglaValidacion? rule = await _dbContext.ReglasValidacion
+                .Include(r => r.TipoDocumento)
+                .FirstOrDefaultAsync(
+                    r => r.TipoDocumento != null &&
+                         r.TipoDocumento.Codigo.ToLower() == normalizedType &&
+                         r.Codigo.ToUpper() == normalizedRule,
+                    cancellationToken);
+
+            if (rule is null)
+            {
+                return null;
+            }
+
+            if (request.Active.HasValue)
+            {
+                rule.Activa = request.Active.Value;
+            }
+
+            if (!string.IsNullOrWhiteSpace(request.Description))
+            {
+                rule.Descripcion = request.Description.Trim();
+            }
+
+            await _dbContext.SaveChangesAsync(cancellationToken);
+
+            return new RuleCatalogItemDto
+            {
+                Id = rule.Id,
+                DocumentType = rule.TipoDocumento!.Codigo,
+                Code = rule.Codigo,
+                Name = rule.Nombre,
+                Description = rule.Descripcion,
+                Active = rule.Activa
+            };
+        }
+        catch (NpgsqlException ex)
+        {
+            throw new DatabaseUnavailableException("No fue posible actualizar la regla en la base de datos.", ex);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> DeleteValidationAsync(
+        int id,
+        CancellationToken cancellationToken = default)
+    {
+        if (_dbContext is null)
+        {
+            throw new DatabaseUnavailableException("El contexto de base de datos no está configurado.");
+        }
+
+        try
+        {
+            Validacion? record = await _dbContext.Validaciones
+                .FirstOrDefaultAsync(v => v.Id == id, cancellationToken);
+
+            if (record is null)
+            {
+                return false;
+            }
+
+            _dbContext.Validaciones.Remove(record);
+            await _dbContext.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (NpgsqlException ex)
+        {
+            throw new DatabaseUnavailableException("No fue posible eliminar la validación en la base de datos.", ex);
+        }
     }
 
     private async Task<(IDocumentValidator? Validator, ValidationResponseDto? ErrorResponse)> ResolveValidatorOrBuildErrorAsync(
@@ -611,13 +844,22 @@ public class ValidationService : IValidationService
     private async Task<(List<ValidationErrorDto> Errors, FingerprintCandidate? Fingerprint)> EvaluateDocumentRulesAndHmacAsync(
         IDocumentValidator validator,
         JsonElement documentElement,
+        IReadOnlySet<string> disabledRuleCodes,
         string correlationId,
         CancellationToken cancellationToken)
     {
         List<ValidationErrorDto> errors = validator.Validate(documentElement);
 
+        // Omite las reglas marcadas como inactivas (Activa = false) en reglas_validacion vía PATCH
+        if (disabledRuleCodes.Count > 0)
+        {
+            errors.RemoveAll(err => disabledRuleCodes.Contains(err.Code));
+        }
+
         FingerprintCandidate? fingerprint = BuildFingerprintCandidate(validator.DocumentType, documentElement, errors);
-        if (fingerprint is not null && _fingerprintStore is not null)
+        if (fingerprint is not null &&
+            _fingerprintStore is not null &&
+            !disabledRuleCodes.Contains(fingerprint.DuplicateErrorCode))
         {
             bool isDuplicate = await TryCheckDuplicateFingerprintAsync(fingerprint, correlationId, cancellationToken);
             if (isDuplicate)
@@ -632,6 +874,38 @@ public class ValidationService : IValidationService
         }
 
         return (errors, fingerprint);
+    }
+
+    private async Task<HashSet<string>> GetDisabledRuleCodesAsync(
+        string documentType,
+        CancellationToken cancellationToken)
+    {
+        if (_dbContext is null)
+        {
+            return [];
+        }
+
+        try
+        {
+            string normalizedType = documentType.Trim().ToLowerInvariant();
+            List<string> disabledCodes = await _dbContext.ReglasValidacion
+                .AsNoTracking()
+                .Include(r => r.TipoDocumento)
+                .Where(r => !r.Activa &&
+                            r.TipoDocumento != null &&
+                            r.TipoDocumento.Codigo.ToLower() == normalizedType)
+                .Select(r => r.Codigo)
+                .ToListAsync(cancellationToken);
+
+            return new HashSet<string>(disabledCodes, StringComparer.OrdinalIgnoreCase);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "No se pudo consultar el estado de reglas en PostgreSQL; se aplican todas las reglas activas por defecto.");
+            return [];
+        }
     }
 
     private static bool TryParseDocumentJson(
@@ -880,6 +1154,7 @@ public class ValidationService : IValidationService
 
             _dbContext.Validaciones.Add(validacionEntity);
             await _dbContext.SaveChangesAsync(cancellationToken);
+            response.ValidationId = validacionEntity.Id;
         }
         catch (Exception ex)
         {

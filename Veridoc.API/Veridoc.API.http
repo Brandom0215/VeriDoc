@@ -1,5 +1,6 @@
 @Veridoc.API_HostAddress = http://localhost:5197
-@ApiKey = veridoc-dev-key-2026
+@ApiKey = REEMPLAZAR_CON_TU_API_KEY_LOCAL
+@AdminApiKey = REEMPLAZAR_CON_TU_ADMIN_API_KEY_LOCAL
 
 ### 1. Comprobar estado del servicio (Público)
 GET {{Veridoc.API_HostAddress}}/api/health
@@ -88,3 +89,21 @@ X-Api-Key: {{ApiKey}}
 GET {{Veridoc.API_HostAddress}}/api/validations/history?limit=10
 Accept: application/json
 X-Api-Key: {{ApiKey}}
+
+### 8. Consultar detalle de una validación por ID
+GET {{Veridoc.API_HostAddress}}/api/validations/1
+Accept: application/json
+X-Api-Key: {{ApiKey}}
+
+### 9. Actualizar estado de una regla del catálogo (PATCH - Rol Admin)
+PATCH {{Veridoc.API_HostAddress}}/api/validations/document-types/cedula_identidad/rules/DOCUMENT_EXPIRED
+Content-Type: application/json
+X-Api-Key: {{AdminApiKey}}
+
+{
+  "active": true
+}
+
+### 10. Eliminar un registro de validación en cascada (DELETE - Rol Admin)
+DELETE {{Veridoc.API_HostAddress}}/api/validations/1
+X-Api-Key: {{AdminApiKey}}
