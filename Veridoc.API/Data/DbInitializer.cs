@@ -100,6 +100,31 @@ public static class DbInitializer
         );
         CREATE UNIQUE INDEX IF NOT EXISTS "IX_reportes_forenses_ValidacionId"
             ON public.reportes_forenses ("ValidacionId");
+
+        DO $$
+        BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'CK_validaciones_TotalErrores_NonNegative') THEN
+                ALTER TABLE public.validaciones ADD CONSTRAINT "CK_validaciones_TotalErrores_NonNegative" CHECK ("TotalErrores" >= 0);
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'CK_validaciones_TotalAdvertencias_NonNegative') THEN
+                ALTER TABLE public.validaciones ADD CONSTRAINT "CK_validaciones_TotalAdvertencias_NonNegative" CHECK ("TotalAdvertencias" >= 0);
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'CK_validaciones_PuntajeRiesgo_Range') THEN
+                ALTER TABLE public.validaciones ADD CONSTRAINT "CK_validaciones_PuntajeRiesgo_Range" CHECK ("PuntajeRiesgo" BETWEEN 0 AND 100);
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'CK_validaciones_NivelRiesgo_Allowed') THEN
+                ALTER TABLE public.validaciones ADD CONSTRAINT "CK_validaciones_NivelRiesgo_Allowed" CHECK ("NivelRiesgo" IN ('Low', 'Medium', 'High'));
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'CK_detalles_error_Severidad_Allowed') THEN
+                ALTER TABLE public.detalles_error ADD CONSTRAINT "CK_detalles_error_Severidad_Allowed" CHECK ("Severidad" IN ('Error', 'Warning', 'Info'));
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'CK_huellas_documentales_TipoHuella_Allowed') THEN
+                ALTER TABLE public.huellas_documentales ADD CONSTRAINT "CK_huellas_documentales_TipoHuella_Allowed" CHECK ("TipoHuella" IN ('IDENTITY_HMAC', 'INVOICE_COMPOSITE_HMAC', 'FILE_SHA256', 'IMAGE_PHASH'));
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'CK_reportes_forenses_TamanoBytes_NonNegative') THEN
+                ALTER TABLE public.reportes_forenses ADD CONSTRAINT "CK_reportes_forenses_TamanoBytes_NonNegative" CHECK ("TamanoBytes" >= 0);
+            END IF;
+        END $$;
         """;
 
     /// <summary>

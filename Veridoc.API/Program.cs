@@ -174,7 +174,7 @@ builder.Services.AddSwaggerGen(options =>
 
     options.AddSecurityDefinition("ApiKey", new OpenApiSecurityScheme
     {
-        Description = "Ingrese su clave de acceso para la cabecera X-Api-Key (Ejemplo local: veridoc-dev-key-2026).",
+        Description = "Ingrese su clave en la cabecera X-Api-Key. Rol Validator (GET/POST): veridoc-dev-key-2026 | Rol Admin (PATCH/DELETE): veridoc-admin-key-2026.",
         Name = ApiKeyAuthMiddleware.ApiKeyHeaderName,
         In = ParameterLocation.Header,
         Type = SecuritySchemeType.ApiKey
@@ -199,10 +199,17 @@ var app = builder.Build();
 if (!app.Environment.IsDevelopment())
 {
     string? prodApiKey = app.Configuration["Authentication:ApiKey"];
+    string? prodAdminKey = app.Configuration["Authentication:AdminApiKey"];
     string? prodHmacKey = app.Configuration["Security:FingerprintHmacKey"];
     if (string.IsNullOrWhiteSpace(prodApiKey) || prodApiKey.Length < 16)
     {
         throw new InvalidOperationException("En producción debe configurarse 'Authentication:ApiKey' con al menos 16 caracteres.");
+    }
+
+    if (!string.IsNullOrWhiteSpace(prodAdminKey) &&
+        (prodAdminKey.Length < 16 || string.Equals(prodAdminKey, prodApiKey, StringComparison.Ordinal)))
+    {
+        throw new InvalidOperationException("En producción 'Authentication:AdminApiKey' debe tener al menos 16 caracteres y ser distinta de 'Authentication:ApiKey'.");
     }
 
     if (string.IsNullOrWhiteSpace(prodHmacKey) || prodHmacKey.Length < 32)

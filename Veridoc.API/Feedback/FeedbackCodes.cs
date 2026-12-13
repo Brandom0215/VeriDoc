@@ -8,6 +8,7 @@ public static class FeedbackCodes
     public const string ServiceAuthNotConfigured = "SERVICE_AUTH_NOT_CONFIGURED";
     public const string MissingApiKey = "MISSING_API_KEY";
     public const string InvalidApiKey = "INVALID_API_KEY";
+    public const string InsufficientPermissions = "INSUFFICIENT_PERMISSIONS";
 
     // Solicitud y límites
     public const string EmptyRequestBody = "EMPTY_REQUEST_BODY";
@@ -47,6 +48,10 @@ public static class FeedbackCodes
     public const string DuplicateInvoiceComposite = "DUPLICATE_INVOICE_COMPOSITE";
     public const string PdfNoSelectableText = "PDF_NO_SELECTABLE_TEXT";
     public const string DgiCufeNotFound = "DGI_CUFE_NOT_FOUND";
+
+    // Recursos y catálogo
+    public const string ValidationNotFound = "VALIDATION_NOT_FOUND";
+    public const string RuleNotFound = "RULE_NOT_FOUND";
 
     // Disponibilidad y sistema
     public const string DatabaseUnavailable = "DATABASE_UNAVAILABLE";

@@ -1,0 +1,637 @@
+{
+  "info": {
+    "_postman_id": "a6f0f7e2-91b3-4c8d-b2d1-2026veridoc02",
+    "name": "VeriDoc API — Colección de Pruebas",
+    "description": "Colección de pruebas funcionales, autenticación, roles (Validator/Admin), análisis multipart y persistencia CRUD en PostgreSQL/Supabase para VeriDoc API.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5197", "type": "string" },
+    { "key": "apiKey", "value": "veridoc-dev-key-2026", "type": "string" },
+    { "key": "adminApiKey", "value": "veridoc-admin-key-2026", "type": "string" },
+    { "key": "lastValidationId", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "1. Salud, Autenticación y Roles",
+      "item": [
+        {
+          "name": "1.1 Health Check (Público - 200 OK)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Servicio Healthy', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.status).to.eql('Healthy');",
+                  "  pm.expect(json.service).to.eql('Veridoc.API');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/health"
+          }
+        },
+        {
+          "name": "1.2 Sin X-Api-Key (401 Unauthorized)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401 Unauthorized', () => pm.response.to.have.status(401));",
+                  "pm.test('Código MISSING_API_KEY', () => {",
+                  "  pm.expect(pm.response.json().errorCode).to.eql('MISSING_API_KEY');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/validations/document-types"
+          }
+        },
+        {
+          "name": "1.3 X-Api-Key Inválida (401 Unauthorized)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401 Unauthorized', () => pm.response.to.have.status(401));",
+                  "pm.test('Código INVALID_API_KEY', () => {",
+                  "  pm.expect(pm.response.json().errorCode).to.eql('INVALID_API_KEY');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "X-Api-Key", "value": "clave-incorrecta-prueba" }
+            ],
+            "url": "{{baseUrl}}/api/validations/document-types"
+          }
+        },
+        {
+          "name": "1.4 Rol Validator intentando DELETE (403 Forbidden)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403 Forbidden por rol insuficiente', () => pm.response.to.have.status(403));",
+                  "pm.test('Código INSUFFICIENT_PERMISSIONS', () => {",
+                  "  pm.expect(pm.response.json().errorCode).to.eql('INSUFFICIENT_PERMISSIONS');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "X-Api-Key", "value": "{{apiKey}}" }],
+            "url": "{{baseUrl}}/api/validations/1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Catálogo y Reglas (GET y PATCH con Rol Admin)",
+      "item": [
+        {
+          "name": "2.1 Consultar Tipos Documentales y Reglas (200 OK)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Devuelve 2 tipos con 20 reglas totales', () => {",
+                  "  const list = pm.response.json();",
+                  "  pm.expect(list.length).to.eql(2);",
+                  "  const total = list.reduce((acc, item) => acc + item.rules.length, 0);",
+                  "  pm.expect(total).to.eql(20);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "X-Api-Key", "value": "{{apiKey}}" }
+            ],
+            "url": "{{baseUrl}}/api/validations/document-types"
+          }
+        },
+        {
+          "name": "2.2 PATCH Pausar regla en catálogo (Admin - 200 OK)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Regla marcada inactiva en BD', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.code).to.eql('DOCUMENT_EXPIRED');",
+                  "  pm.expect(json.active).to.eql(false);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key", "value": "{{adminApiKey}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"active\": false\n}" },
+            "url": "{{baseUrl}}/api/validations/document-types/cedula_identidad/rules/DOCUMENT_EXPIRED"
+          }
+        },
+        {
+          "name": "2.3 GET Verificar sincronización de regla en catálogo (200 OK)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('El catálogo refleja active = false desde PostgreSQL', () => {",
+                  "  const cedula = pm.response.json().find(d => d.documentType === 'cedula_identidad');",
+                  "  const rule = cedula.rules.find(r => r.code === 'DOCUMENT_EXPIRED');",
+                  "  pm.expect(rule.active).to.eql(false);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "X-Api-Key", "value": "{{apiKey}}" }
+            ],
+            "url": "{{baseUrl}}/api/validations/document-types"
+          }
+        },
+        {
+          "name": "2.4 POST Cédula vencida con regla pausada (Omite DOCUMENT_EXPIRED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('No reporta DOCUMENT_EXPIRED mientras está pausada en BD', () => {",
+                  "  const codes = pm.response.json().errors.map(e => e.code);",
+                  "  pm.expect(codes).to.not.include('DOCUMENT_EXPIRED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key", "value": "{{apiKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"documentType\": \"cedula_identidad\",\n  \"document\": {\n    \"numeroCedula\": \"9-777-7777\",\n    \"nombreCompleto\": \"María Elena Torres\",\n    \"fechaNacimiento\": \"1990-04-12\",\n    \"fechaExpedicion\": \"2015-05-01\",\n    \"fechaExpiracion\": \"2023-05-01\",\n    \"nacionalidad\": \"Panameña\"\n  }\n}"
+            },
+            "url": "{{baseUrl}}/api/validations"
+          }
+        },
+        {
+          "name": "2.5 PATCH Reactivar regla en catálogo (Admin - 200 OK)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Regla reactivada', () => pm.expect(pm.response.json().active).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key", "value": "{{adminApiKey}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"active\": true\n}" },
+            "url": "{{baseUrl}}/api/validations/document-types/cedula_identidad/rules/DOCUMENT_EXPIRED"
+          }
+        },
+        {
+          "name": "2.6 PATCH Regla inexistente (404 Not Found)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 404 Not Found', () => pm.response.to.have.status(404));",
+                  "pm.test('Código RULE_NOT_FOUND', () => pm.expect(pm.response.json().errorCode).to.eql('RULE_NOT_FOUND'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key", "value": "{{adminApiKey}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"active\": false\n}" },
+            "url": "{{baseUrl}}/api/validations/document-types/cedula_identidad/rules/REGLA_INEXISTENTE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Validación Documental JSON",
+      "item": [
+        {
+          "name": "3.1 POST Cédula Válida (Crea registro y huella HMAC)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.test('Cédula válida', () => {",
+                  "  pm.expect(json.isValid).to.eql(true);",
+                  "  pm.expect(json.errors.length).to.eql(0);",
+                  "});",
+                  "if (json.validationId) {",
+                  "  pm.collectionVariables.set('lastValidationId', String(json.validationId));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key", "value": "{{apiKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"documentType\": \"cedula_identidad\",\n  \"document\": {\n    \"numeroCedula\": \"8-888-8888\",\n    \"nombreCompleto\": \"Juan Carlos Pérez\",\n    \"fechaNacimiento\": \"1995-05-15\",\n    \"fechaExpedicion\": \"2022-06-01\",\n    \"fechaExpiracion\": \"2032-06-01\",\n    \"nacionalidad\": \"Panameña\"\n  }\n}"
+            },
+            "url": "{{baseUrl}}/api/validations"
+          }
+        },
+        {
+          "name": "3.2 POST Cédula Duplicada con ceros líderes (Detecta HMAC)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Detecta DUPLICATE_DOCUMENT_DETECTED', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.isValid).to.eql(false);",
+                  "  pm.expect(json.errors.map(e => e.code)).to.include('DUPLICATE_DOCUMENT_DETECTED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key", "value": "{{apiKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"documentType\": \"cedula_identidad\",\n  \"document\": {\n    \"numeroCedula\": \"08-0888-08888\",\n    \"nombreCompleto\": \"Juan Carlos Pérez\",\n    \"fechaNacimiento\": \"1995-05-15\",\n    \"fechaExpedicion\": \"2022-06-01\",\n    \"fechaExpiracion\": \"2032-06-01\",\n    \"nacionalidad\": \"Panameña\"\n  }\n}"
+            },
+            "url": "{{baseUrl}}/api/validations"
+          }
+        },
+        {
+          "name": "3.3 POST Cédula Inválida (Formato, menor y vencida)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Reporta los 3 incumplimientos', () => {",
+                  "  const codes = pm.response.json().errors.map(e => e.code);",
+                  "  pm.expect(codes).to.include('INVALID_CEDULA_FORMAT');",
+                  "  pm.expect(codes).to.include('UNDERAGE_HOLDER');",
+                  "  pm.expect(codes).to.include('DOCUMENT_EXPIRED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key", "value": "{{apiKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"documentType\": \"cedula_identidad\",\n  \"document\": {\n    \"numeroCedula\": \"99-ABC-123\",\n    \"nombreCompleto\": \"Ana López\",\n    \"fechaNacimiento\": \"2012-08-20\",\n    \"fechaExpedicion\": \"2024-01-10\",\n    \"fechaExpiracion\": \"2023-01-10\",\n    \"nacionalidad\": \"Panameña\"\n  }\n}"
+            },
+            "url": "{{baseUrl}}/api/validations"
+          }
+        },
+        {
+          "name": "3.4 POST Factura Comercial Válida (ITBMS 7% + CUFE + QR DGI)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Factura válida', () => pm.expect(pm.response.json().isValid).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key", "value": "{{apiKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"documentType\": \"factura_comercial\",\n  \"document\": {\n    \"numeroFactura\": \"FAC-0001\",\n    \"rucEmisor\": \"1556789-1-700123\",\n    \"nombreCliente\": \"Distribuidora Istmo S.A.\",\n    \"fechaEmision\": \"2026-02-01\",\n    \"fechaVencimiento\": \"2026-03-01\",\n    \"subtotal\": 100.00,\n    \"itbms\": 7.00,\n    \"total\": 107.00,\n    \"moneda\": \"USD\",\n    \"cufe\": \"FE0120000155678917001230000000001202602010000000000000000000000001\",\n    \"qrUrl\": \"https://dgi-fep.mef.gob.pa/Consultas/FacturasPorCUFE?chFE=FE0120000155678917001230000000001202602010000000000000000000000001\"\n  }\n}"
+            },
+            "url": "{{baseUrl}}/api/validations"
+          }
+        },
+        {
+          "name": "3.5 POST Factura Inválida (ITBMS 12%, total, EUR y QR phishing)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Detecta inconsistencias fiscales y dominio no oficial', () => {",
+                  "  const codes = pm.response.json().errors.map(e => e.code);",
+                  "  pm.expect(codes).to.include('INCONSISTENT_TOTAL');",
+                  "  pm.expect(codes).to.include('INCONSISTENT_TAX_RATE');",
+                  "  pm.expect(codes).to.include('INVALID_DGI_QR_DOMAIN');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key", "value": "{{apiKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"documentType\": \"factura_comercial\",\n  \"document\": {\n    \"numeroFactura\": \"0001\",\n    \"rucEmisor\": \"1556789-1-700123\",\n    \"nombreCliente\": \"Distribuidora Istmo S.A.\",\n    \"fechaEmision\": \"2026-03-10\",\n    \"fechaVencimiento\": \"2026-02-01\",\n    \"subtotal\": 100.00,\n    \"itbms\": 12.00,\n    \"total\": 120.00,\n    \"moneda\": \"EUR\",\n    \"qrUrl\": \"https://sitio-falso-phishing.example.com/factura\"\n  }\n}"
+            },
+            "url": "{{baseUrl}}/api/validations"
+          }
+        },
+        {
+          "name": "3.6 POST JSON Malformado (400 Bad Request)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400 Bad Request', () => pm.response.to.have.status(400));",
+                  "pm.test('Código INVALID_REQUEST_FORMAT', () => pm.expect(pm.response.json().errorCode).to.eql('INVALID_REQUEST_FORMAT'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key", "value": "{{apiKey}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{ \"documentType\": \"cedula_identidad\", \"document\": { " },
+            "url": "{{baseUrl}}/api/validations"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Validación Multipart con Archivo en RAM",
+      "item": [
+        {
+          "name": "4.1 POST /with-file sin archivo adjunto (400 MISSING_FILE)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400 Bad Request', () => pm.response.to.have.status(400));",
+                  "pm.test('Código MISSING_FILE', () => pm.expect(pm.response.json().errorCode).to.eql('MISSING_FILE'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "X-Api-Key", "value": "{{apiKey}}" }],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "documentType", "value": "factura_comercial", "type": "text" }
+              ]
+            },
+            "url": "{{baseUrl}}/api/validations/with-file"
+          }
+        },
+        {
+          "name": "4.2 POST /with-file con PDF o imagen (Adjuntar archivo local)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "X-Api-Key", "value": "{{apiKey}}" }],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "documentType", "value": "factura_comercial", "type": "text" },
+                { "key": "file", "type": "file", "src": "" }
+              ]
+            },
+            "url": "{{baseUrl}}/api/validations/with-file",
+            "description": "Seleccione un archivo PDF, JPG o PNG ficticio en el campo 'file' para probar Magic Bytes, escaneo EICAR/ClamAV, SHA-256, EXIF/PDF, QR y extracción automática."
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Persistencia CRUD y Auditoría",
+      "item": [
+        {
+          "name": "5.1 GET Historial de Validaciones (200 OK)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Historial sin PII', () => {",
+                  "  const list = pm.response.json();",
+                  "  pm.expect(list).to.be.an('array');",
+                  "  pm.expect(list.length).to.be.above(0);",
+                  "  pm.expect(list[0]).to.not.have.property('numeroCedula');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "X-Api-Key", "value": "{{apiKey}}" }
+            ],
+            "url": "{{baseUrl}}/api/validations/history?limit=10"
+          }
+        },
+        {
+          "name": "5.2 GET Detalle de Validación por ID (200 OK)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Devuelve detalle completo con conteo de huellas', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(String(json.id)).to.eql(pm.collectionVariables.get('lastValidationId'));",
+                  "  pm.expect(json.fingerprintCount).to.be.at.least(1);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "X-Api-Key", "value": "{{apiKey}}" }
+            ],
+            "url": "{{baseUrl}}/api/validations/{{lastValidationId}}"
+          }
+        },
+        {
+          "name": "5.3 DELETE Eliminar Validación en Cascada (Admin - 204 No Content)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 204 No Content', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "X-Api-Key", "value": "{{adminApiKey}}" }],
+            "url": "{{baseUrl}}/api/validations/{{lastValidationId}}"
+          }
+        },
+        {
+          "name": "5.4 GET Validación Eliminada (404 Not Found)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 404 Not Found', () => pm.response.to.have.status(404));",
+                  "pm.test('Código VALIDATION_NOT_FOUND', () => pm.expect(pm.response.json().errorCode).to.eql('VALIDATION_NOT_FOUND'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "X-Api-Key", "value": "{{apiKey}}" }
+            ],
+            "url": "{{baseUrl}}/api/validations/{{lastValidationId}}"
+          }
+        },
+        {
+          "name": "5.5 GET ID Inválido <= 0 (400 Bad Request)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400 Bad Request', () => pm.response.to.have.status(400));",
+                  "pm.test('Código INVALID_REQUEST_FORMAT', () => pm.expect(pm.response.json().errorCode).to.eql('INVALID_REQUEST_FORMAT'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "X-Api-Key", "value": "{{apiKey}}" }
+            ],
+            "url": "{{baseUrl}}/api/validations/0"
+          }
+        }
+      ]
+    }
+  ]
+}

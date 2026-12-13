@@ -21,6 +21,10 @@ public static class FeedbackMessages
             "auth",
             "La clave de acceso no es válida.",
             "Verifica la clave en Configuración e intenta otra vez."),
+        [FeedbackCodes.InsufficientPermissions] = new(
+            "auth",
+            "Tu clave de acceso no tiene permisos para realizar esta acción administrativa.",
+            "Utiliza una clave con rol de administrador para modificar reglas o eliminar registros."),
 
         // Solicitud y datos enviados
         [FeedbackCodes.EmptyRequestBody] = new(
@@ -81,6 +85,16 @@ public static class FeedbackMessages
             "file",
             "El archivo PDF supera el máximo de 20 páginas permitido.",
             "Sube únicamente las páginas correspondientes al documento."),
+
+        // Recursos y catálogo
+        [FeedbackCodes.ValidationNotFound] = new(
+            "data",
+            "No se encontró el registro de validación solicitado.",
+            "Verifica el identificador en el historial e intenta nuevamente."),
+        [FeedbackCodes.RuleNotFound] = new(
+            "data",
+            "No se encontró la regla indicada para ese tipo documental.",
+            "Consulta el catálogo de tipos de documentos para verificar los códigos válidos."),
 
         // Seguridad y disponibilidad
         [FeedbackCodes.MalwareScannerUnavailable] = new(

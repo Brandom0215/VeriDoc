@@ -103,15 +103,18 @@ public class ValidationsController : ControllerBase
     }
 
     /// <summary>
-    /// Obtiene el listado de los tipos de documentos soportados por el MVP junto con sus campos esperados y catálogo de reglas.
+    /// Obtiene el listado de tipos de documentos soportados, campos esperados y catálogo de reglas sincronizado con PostgreSQL.
     /// </summary>
+    /// <param name="cancellationToken">Token de cancelación de la petición HTTP.</param>
     /// <returns>Lista de tipos de documentos y reglas configuradas.</returns>
     [HttpGet("document-types")]
     [ProducesResponseType(typeof(IReadOnlyList<DocumentTypeMetadataDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status401Unauthorized)]
-    public ActionResult<IReadOnlyList<DocumentTypeMetadataDto>> GetSupportedDocumentTypes()
+    public async Task<ActionResult<IReadOnlyList<DocumentTypeMetadataDto>>> GetSupportedDocumentTypes(
+        CancellationToken cancellationToken = default)
     {
-        IReadOnlyList<DocumentTypeMetadataDto> documentTypes = _validationService.GetSupportedDocumentTypes();
+        IReadOnlyList<DocumentTypeMetadataDto> documentTypes =
+            await _validationService.GetSupportedDocumentTypesAsync(cancellationToken);
         return Ok(documentTypes);
     }
 
@@ -135,5 +138,133 @@ public class ValidationsController : ControllerBase
             cancellationToken);
 
         return Ok(history);
+    }
+
+    /// <summary>
+    /// Consulta el detalle completo de una validación específica por su ID en PostgreSQL,
+    /// incluyendo errores, advertencias y reporte forense (sin datos personales).
+    /// </summary>
+    /// <param name="id">Identificador único de la validación (> 0).</param>
+    /// <param name="cancellationToken">Token de cancelación de la petición HTTP.</param>
+    /// <returns>Detalle de la validación (<c>200 OK</c>) o <c>404 Not Found</c> si no existe.</returns>
+    [HttpGet("{id:int}")]
+    [ProducesResponseType(typeof(ValidationDetailDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status503ServiceUnavailable)]
+    public async Task<ActionResult<ValidationDetailDto>> GetValidationById(
+        [FromRoute] int id,
+        CancellationToken cancellationToken = default)
+    {
+        if (id <= 0)
+        {
+            return BadRequest(ApiErrorFactory.Create(
+                FeedbackCodes.InvalidRequestFormat,
+                HttpContext.TraceIdentifier,
+                "El identificador de validación debe ser un entero positivo mayor que cero."));
+        }
+
+        ValidationDetailDto? detail = await _validationService.GetValidationByIdAsync(id, cancellationToken);
+        if (detail is null)
+        {
+            return NotFound(ApiErrorFactory.Create(
+                FeedbackCodes.ValidationNotFound,
+                HttpContext.TraceIdentifier));
+        }
+
+        return Ok(detail);
+    }
+
+    /// <summary>
+    /// Actualiza parcialmente el estado (<c>active</c>) o la descripción (<c>description</c>) de una regla
+    /// del catálogo persistido en PostgreSQL (<c>reglas_validacion</c>).
+    /// </summary>
+    /// <param name="documentType">Código del tipo documental (ej. <c>cedula_identidad</c> o <c>factura_comercial</c>).</param>
+    /// <param name="ruleCode">Código técnico de la regla (ej. <c>DOCUMENT_EXPIRED</c>).</param>
+    /// <param name="request">Campos a modificar.</param>
+    /// <param name="cancellationToken">Token de cancelación.</param>
+    /// <returns>Metadatos actualizados de la regla (<c>200 OK</c>) o <c>404 Not Found</c>.</returns>
+    [HttpPatch("document-types/{documentType}/rules/{ruleCode}")]
+    [Consumes("application/json")]
+    [ProducesResponseType(typeof(RuleCatalogItemDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status503ServiceUnavailable)]
+    public async Task<ActionResult<RuleCatalogItemDto>> UpdateRuleMetadata(
+        [FromRoute] string documentType,
+        [FromRoute] string ruleCode,
+        [FromBody] UpdateRuleRequestDto? request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request is null || (!request.Active.HasValue && string.IsNullOrWhiteSpace(request.Description)))
+        {
+            return BadRequest(ApiErrorFactory.Create(
+                FeedbackCodes.InvalidRequestFormat,
+                HttpContext.TraceIdentifier,
+                "Debe proporcionar al menos el campo 'active' o una 'description' no vacía para actualizar la regla."));
+        }
+
+        if (request.Description is not null && request.Description.Trim().Length > 500)
+        {
+            return BadRequest(ApiErrorFactory.Create(
+                FeedbackCodes.InvalidRequestFormat,
+                HttpContext.TraceIdentifier,
+                "La descripción de la regla no puede superar los 500 caracteres."));
+        }
+
+        RuleCatalogItemDto? updated = await _validationService.UpdateRuleMetadataAsync(
+            documentType,
+            ruleCode,
+            request,
+            cancellationToken);
+
+        if (updated is null)
+        {
+            return NotFound(ApiErrorFactory.Create(
+                FeedbackCodes.RuleNotFound,
+                HttpContext.TraceIdentifier));
+        }
+
+        return Ok(updated);
+    }
+
+    /// <summary>
+    /// Elimina un registro de validación del historial en PostgreSQL junto con sus errores,
+    /// huellas documentales y reporte forense asociados (<c>ON DELETE CASCADE</c>), cumpliendo políticas de retención Ley 81.
+    /// </summary>
+    /// <param name="id">Identificador único de la validación a eliminar (> 0).</param>
+    /// <param name="cancellationToken">Token de cancelación.</param>
+    /// <returns><c>204 No Content</c> si fue eliminada, o <c>404 Not Found</c> si no existe.</returns>
+    [HttpDelete("{id:int}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> DeleteValidation(
+        [FromRoute] int id,
+        CancellationToken cancellationToken = default)
+    {
+        if (id <= 0)
+        {
+            return BadRequest(ApiErrorFactory.Create(
+                FeedbackCodes.InvalidRequestFormat,
+                HttpContext.TraceIdentifier,
+                "El identificador de validación debe ser un entero positivo mayor que cero."));
+        }
+
+        bool deleted = await _validationService.DeleteValidationAsync(id, cancellationToken);
+        if (!deleted)
+        {
+            return NotFound(ApiErrorFactory.Create(
+                FeedbackCodes.ValidationNotFound,
+                HttpContext.TraceIdentifier));
+        }
+
+        return NoContent();
     }
 }

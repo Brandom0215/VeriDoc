@@ -75,7 +75,8 @@ Thumbs.db
 Desktop.ini
 
 # ==============================
-# Configuración del Agente (Local)
+# Configuración del Agente y Documentación Local
 # ==============================
 agent/
+documents/
 

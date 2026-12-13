@@ -104,7 +104,13 @@ public class VeridocDbContext : DbContext
         // 3. Configuración de Validacion (Auditoría/Historial sin datos personales)
         modelBuilder.Entity<Validacion>(entity =>
         {
-            entity.ToTable("validaciones");
+            entity.ToTable("validaciones", table =>
+            {
+                table.HasCheckConstraint("CK_validaciones_TotalErrores_NonNegative", "\"TotalErrores\" >= 0");
+                table.HasCheckConstraint("CK_validaciones_TotalAdvertencias_NonNegative", "\"TotalAdvertencias\" >= 0");
+                table.HasCheckConstraint("CK_validaciones_PuntajeRiesgo_Range", "\"PuntajeRiesgo\" BETWEEN 0 AND 100");
+                table.HasCheckConstraint("CK_validaciones_NivelRiesgo_Allowed", "\"NivelRiesgo\" IN ('Low', 'Medium', 'High')");
+            });
             entity.HasKey(e => e.Id);
 
             entity.Property(e => e.CodigoTipoDocumento)
@@ -132,7 +138,10 @@ public class VeridocDbContext : DbContext
         // 4. Configuración de DetalleError
         modelBuilder.Entity<DetalleError>(entity =>
         {
-            entity.ToTable("detalles_error");
+            entity.ToTable("detalles_error", table =>
+            {
+                table.HasCheckConstraint("CK_detalles_error_Severidad_Allowed", "\"Severidad\" IN ('Error', 'Warning', 'Info')");
+            });
             entity.HasKey(e => e.Id);
 
             entity.Property(e => e.Campo)
@@ -161,7 +170,12 @@ public class VeridocDbContext : DbContext
         // 5. Configuración de HuellaDocumental (Control anti-duplicado sin PII - Ley 81 de 2019)
         modelBuilder.Entity<HuellaDocumental>(entity =>
         {
-            entity.ToTable("huellas_documentales");
+            entity.ToTable("huellas_documentales", table =>
+            {
+                table.HasCheckConstraint(
+                    "CK_huellas_documentales_TipoHuella_Allowed",
+                    "\"TipoHuella\" IN ('IDENTITY_HMAC', 'INVOICE_COMPOSITE_HMAC', 'FILE_SHA256', 'IMAGE_PHASH')");
+            });
             entity.HasKey(e => e.Id);
 
             entity.Property(e => e.CodigoTipoDocumento)
@@ -191,7 +205,10 @@ public class VeridocDbContext : DbContext
         // 6. Configuración de ReporteForense (Metadatos técnicos de archivo en RAM - v2.0)
         modelBuilder.Entity<ReporteForense>(entity =>
         {
-            entity.ToTable("reportes_forenses");
+            entity.ToTable("reportes_forenses", table =>
+            {
+                table.HasCheckConstraint("CK_reportes_forenses_TamanoBytes_NonNegative", "\"TamanoBytes\" >= 0");
+            });
             entity.HasKey(e => e.Id);
 
             entity.Property(e => e.TipoMimeReal)

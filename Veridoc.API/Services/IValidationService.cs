@@ -42,10 +42,18 @@ public interface IValidationService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Obtiene el catálogo de todos los tipos de documentos soportados y sus reglas configuradas.
+    /// Obtiene el catálogo de todos los tipos de documentos soportados y sus reglas configuradas en memoria.
     /// </summary>
     /// <returns>Colección de metadatos de tipos documentales y sus reglas.</returns>
     IReadOnlyList<DocumentTypeMetadataDto> GetSupportedDocumentTypes();
+
+    /// <summary>
+    /// Obtiene el catálogo de tipos documentales combinando el estado activo y descripción persistidos en PostgreSQL.
+    /// </summary>
+    /// <param name="cancellationToken">Token de cancelación de la operación asíncrona.</param>
+    /// <returns>Colección de tipos documentales con el estado actualizado de cada regla.</returns>
+    Task<IReadOnlyList<DocumentTypeMetadataDto>> GetSupportedDocumentTypesAsync(
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Consulta en PostgreSQL el historial reciente de validaciones realizadas junto con sus errores asociados.
@@ -55,6 +63,41 @@ public interface IValidationService
     /// <returns>Lista ordenada desde la validación más reciente hasta la más antigua.</returns>
     Task<IReadOnlyList<ValidationHistoryItemDto>> GetValidationHistoryAsync(
         int limit = 20,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Consulta el detalle completo de una validación específica por su identificador en PostgreSQL.
+    /// </summary>
+    /// <param name="id">Identificador único de la validación.</param>
+    /// <param name="cancellationToken">Token de cancelación de la operación asíncrona.</param>
+    /// <returns>Detalle de la validación o <c>null</c> si no existe.</returns>
+    Task<ValidationDetailDto?> GetValidationByIdAsync(
+        int id,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Actualiza el estado de activación o la descripción de una regla del catálogo en PostgreSQL.
+    /// </summary>
+    /// <param name="documentType">Código del tipo documental (ej. <c>cedula_identidad</c>).</param>
+    /// <param name="ruleCode">Código de la regla (ej. <c>DOCUMENT_EXPIRED</c>).</param>
+    /// <param name="request">Campos a actualizar.</param>
+    /// <param name="cancellationToken">Token de cancelación.</param>
+    /// <returns>Regla actualizada o <c>null</c> si no se encontró en el catálogo.</returns>
+    Task<RuleCatalogItemDto?> UpdateRuleMetadataAsync(
+        string documentType,
+        string ruleCode,
+        UpdateRuleRequestDto request,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Elimina un registro de validación del historial en PostgreSQL junto con sus registros dependientes en cascada
+    /// (<c>detalles_error</c>, <c>huellas_documentales</c> y <c>reportes_forenses</c>).
+    /// </summary>
+    /// <param name="id">Identificador único de la validación a eliminar.</param>
+    /// <param name="cancellationToken">Token de cancelación.</param>
+    /// <returns><c>true</c> si existía y fue eliminada; <c>false</c> si no se encontró.</returns>
+    Task<bool> DeleteValidationAsync(
+        int id,
         CancellationToken cancellationToken = default);
 }
 

@@ -9,6 +9,12 @@ namespace Veridoc.API.DTOs;
 public class ValidationResponseDto
 {
     /// <summary>
+    /// Identificador único asignado en PostgreSQL cuando la validación fue persistida (<c>null</c> sin base de datos).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ValidationId { get; set; }
+
+    /// <summary>
     /// Indica si el documento cumplió todas las reglas de validación (<c>true</c>) o si presentó algún incumplimiento (<c>false</c>).
     /// </summary>
     public bool IsValid { get; set; }
