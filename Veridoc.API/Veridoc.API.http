@@ -1,6 +1,6 @@
 @Veridoc.API_HostAddress = http://localhost:5197
-@ApiKey = veridoc-dev-key-2026
-@AdminApiKey = veridoc-admin-key-2026
+@ApiKey = REEMPLAZAR_CON_TU_API_KEY_LOCAL
+@AdminApiKey = REEMPLAZAR_CON_TU_ADMIN_API_KEY_LOCAL
 
 ### 1. Comprobar estado del servicio (Público)
 GET {{Veridoc.API_HostAddress}}/api/health

@@ -174,7 +174,7 @@ builder.Services.AddSwaggerGen(options =>
 
     options.AddSecurityDefinition("ApiKey", new OpenApiSecurityScheme
     {
-        Description = "Ingrese su clave en la cabecera X-Api-Key. Rol Validator (GET/POST): veridoc-dev-key-2026 | Rol Admin (PATCH/DELETE): veridoc-admin-key-2026.",
+        Description = "Ingrese su clave de acceso en la cabecera X-Api-Key (rol Validator para GET/POST o rol Admin para PATCH/DELETE).",
         Name = ApiKeyAuthMiddleware.ApiKeyHeaderName,
         In = ParameterLocation.Header,
         Type = SecuritySchemeType.ApiKey

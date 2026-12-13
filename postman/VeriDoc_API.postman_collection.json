@@ -7,8 +7,8 @@
   },
   "variable": [
     { "key": "baseUrl", "value": "http://localhost:5197", "type": "string" },
-    { "key": "apiKey", "value": "veridoc-dev-key-2026", "type": "string" },
-    { "key": "adminApiKey", "value": "veridoc-admin-key-2026", "type": "string" },
+    { "key": "apiKey", "value": "", "type": "string" },
+    { "key": "adminApiKey", "value": "", "type": "string" },
     { "key": "lastValidationId", "value": "", "type": "string" }
   ],
   "item": [
@@ -283,6 +283,21 @@
           "name": "3.1 POST Cédula Válida (Crea registro y huella HMAC)",
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const num = String(Math.floor(10000 + Math.random() * 89999));",
+                  "const cedula = '8-900-' + num;",
+                  "const cedulaPadded = '08-0900-0' + num;",
+                  "pm.environment.set('testCedula', cedula);",
+                  "pm.collectionVariables.set('testCedula', cedula);",
+                  "pm.environment.set('testCedulaPadded', cedulaPadded);",
+                  "pm.collectionVariables.set('testCedulaPadded', cedulaPadded);"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -294,6 +309,7 @@
                   "  pm.expect(json.errors.length).to.eql(0);",
                   "});",
                   "if (json.validationId) {",
+                  "  pm.environment.set('lastValidationId', String(json.validationId));",
                   "  pm.collectionVariables.set('lastValidationId', String(json.validationId));",
                   "}"
                 ]
@@ -308,7 +324,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"documentType\": \"cedula_identidad\",\n  \"document\": {\n    \"numeroCedula\": \"8-888-8888\",\n    \"nombreCompleto\": \"Juan Carlos Pérez\",\n    \"fechaNacimiento\": \"1995-05-15\",\n    \"fechaExpedicion\": \"2022-06-01\",\n    \"fechaExpiracion\": \"2032-06-01\",\n    \"nacionalidad\": \"Panameña\"\n  }\n}"
+              "raw": "{\n  \"documentType\": \"cedula_identidad\",\n  \"document\": {\n    \"numeroCedula\": \"{{testCedula}}\",\n    \"nombreCompleto\": \"Juan Carlos Pérez\",\n    \"fechaNacimiento\": \"1995-05-15\",\n    \"fechaExpedicion\": \"2022-06-01\",\n    \"fechaExpiracion\": \"2032-06-01\",\n    \"nacionalidad\": \"Panameña\"\n  }\n}"
             },
             "url": "{{baseUrl}}/api/validations"
           }
@@ -339,7 +355,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"documentType\": \"cedula_identidad\",\n  \"document\": {\n    \"numeroCedula\": \"08-0888-08888\",\n    \"nombreCompleto\": \"Juan Carlos Pérez\",\n    \"fechaNacimiento\": \"1995-05-15\",\n    \"fechaExpedicion\": \"2022-06-01\",\n    \"fechaExpiracion\": \"2032-06-01\",\n    \"nacionalidad\": \"Panameña\"\n  }\n}"
+              "raw": "{\n  \"documentType\": \"cedula_identidad\",\n  \"document\": {\n    \"numeroCedula\": \"{{testCedulaPadded}}\",\n    \"nombreCompleto\": \"Juan Carlos Pérez\",\n    \"fechaNacimiento\": \"1995-05-15\",\n    \"fechaExpedicion\": \"2022-06-01\",\n    \"fechaExpiracion\": \"2032-06-01\",\n    \"nacionalidad\": \"Panameña\"\n  }\n}"
             },
             "url": "{{baseUrl}}/api/validations"
           }
@@ -380,6 +396,17 @@
           "name": "3.4 POST Factura Comercial Válida (ITBMS 7% + CUFE + QR DGI)",
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const inv = 'FAC-' + String(Math.floor(100000 + Math.random() * 899999));",
+                  "pm.environment.set('testInvoiceNumber', inv);",
+                  "pm.collectionVariables.set('testInvoiceNumber', inv);"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -398,7 +425,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"documentType\": \"factura_comercial\",\n  \"document\": {\n    \"numeroFactura\": \"FAC-0001\",\n    \"rucEmisor\": \"1556789-1-700123\",\n    \"nombreCliente\": \"Distribuidora Istmo S.A.\",\n    \"fechaEmision\": \"2026-02-01\",\n    \"fechaVencimiento\": \"2026-03-01\",\n    \"subtotal\": 100.00,\n    \"itbms\": 7.00,\n    \"total\": 107.00,\n    \"moneda\": \"USD\",\n    \"cufe\": \"FE0120000155678917001230000000001202602010000000000000000000000001\",\n    \"qrUrl\": \"https://dgi-fep.mef.gob.pa/Consultas/FacturasPorCUFE?chFE=FE0120000155678917001230000000001202602010000000000000000000000001\"\n  }\n}"
+              "raw": "{\n  \"documentType\": \"factura_comercial\",\n  \"document\": {\n    \"numeroFactura\": \"{{testInvoiceNumber}}\",\n    \"rucEmisor\": \"1556789-1-700123\",\n    \"nombreCliente\": \"Distribuidora Istmo S.A.\",\n    \"fechaEmision\": \"2026-02-01\",\n    \"fechaVencimiento\": \"2026-03-01\",\n    \"subtotal\": 100.00,\n    \"itbms\": 7.00,\n    \"total\": 107.00,\n    \"moneda\": \"USD\",\n    \"cufe\": \"FE0120000155678917001230000000001202602010000000000000000000000001\",\n    \"qrUrl\": \"https://dgi-fep.mef.gob.pa/Consultas/FacturasPorCUFE?chFE=FE0120000155678917001230000000001202602010000000000000000000000001\"\n  }\n}"
             },
             "url": "{{baseUrl}}/api/validations"
           }
@@ -550,7 +577,8 @@
                   "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
                   "pm.test('Devuelve detalle completo con conteo de huellas', () => {",
                   "  const json = pm.response.json();",
-                  "  pm.expect(String(json.id)).to.eql(pm.collectionVariables.get('lastValidationId'));",
+                  "  const expectedId = pm.environment.get('lastValidationId') || pm.collectionVariables.get('lastValidationId');",
+                  "  pm.expect(String(json.id)).to.eql(expectedId);",
                   "  pm.expect(json.fingerprintCount).to.be.at.least(1);",
                   "});"
                 ]

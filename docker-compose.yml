@@ -17,9 +17,9 @@ services:
       ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
       ASPNETCORE_URLS: http://+:8080
       ConnectionStrings__PostgreSqlConnection: ${POSTGRES_CONNECTION_STRING}
-      Authentication__ApiKey: ${VERIDOC_API_KEY:-veridoc-dev-key-2026}
-      Authentication__AdminApiKey: ${VERIDOC_ADMIN_API_KEY:-veridoc-admin-key-2026}
-      Security__FingerprintHmacKey: ${VERIDOC_HMAC_KEY:-veridoc-local-hmac-key-2026-reemplazar-en-prod-0123456789}
+      Authentication__ApiKey: ${VERIDOC_API_KEY}
+      Authentication__AdminApiKey: ${VERIDOC_ADMIN_API_KEY}
+      Security__FingerprintHmacKey: ${VERIDOC_HMAC_KEY}
       Database__RequirePersistence: ${VERIDOC_REQUIRE_PERSISTENCE:-true}
       MalwareScanning__Enabled: "true"
       MalwareScanning__Provider: "EicarDemo"
