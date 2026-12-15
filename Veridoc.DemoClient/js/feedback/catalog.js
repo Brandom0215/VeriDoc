@@ -196,7 +196,9 @@
         multipleFilesNotice: "Solo se cargó el primer archivo en esta ranura.",
         fileAttached: "Archivo adjuntado.",
         fileRemoved: "Archivo quitado.",
-        autoExtracted: "Datos leídos del PDF y cargados en el formulario.",
+        autoExtracted: "Datos leídos automáticamente y cargados en el formulario.",
+        emptySubmissionTitle: "Nada para verificar",
+        emptySubmissionMessage: "No se ha adjuntado ningún archivo ni llenado datos para la verificación. Adjunta un documento o completa el formulario antes de continuar.",
         formCleared: "Formulario limpiado.",
         connectionRestored: "Conexión restablecida.",
         referenceCopied: "Referencia copiada."

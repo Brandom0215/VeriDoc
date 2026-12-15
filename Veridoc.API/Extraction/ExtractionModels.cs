@@ -1,4 +1,6 @@
+using System.Globalization;
 using Veridoc.API.DTOs;
+using Veridoc.API.Validators;
 
 namespace Veridoc.API.Extraction;
 
@@ -33,7 +35,7 @@ public sealed record InvoiceQrData(
     decimal? TotalAmount);
 
 /// <summary>
-/// Datos de identidad extraídos del reverso de una cédula (QR y/o MRZ TD1).
+/// Datos de identidad extraídos del reverso de una cédula (QR, PDF417 y/o MRZ TD1).
 /// </summary>
 public sealed record IdentityBackData(
     string Source,
@@ -41,7 +43,53 @@ public sealed record IdentityBackData(
     string? FullName,
     DateOnly? BirthDate,
     DateOnly? ExpiryDate,
-    MrzTd1Data? MrzData);
+    MrzTd1Data? MrzData,
+    string? Nationality = null,
+    DateOnly? IssueDate = null)
+{
+    /// <summary>
+    /// Convierte los datos extraídos al diccionario de campos esperado por <c>cedula_identidad</c>.
+    /// </summary>
+    public Dictionary<string, object?> ToDocumentFields()
+    {
+        var fields = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+
+        if (!string.IsNullOrWhiteSpace(CedulaNormalized))
+        {
+            fields["numeroCedula"] = CedulaNormalized;
+        }
+
+        if (!string.IsNullOrWhiteSpace(FullName))
+        {
+            string trimmedName = FullName.Trim();
+            fields["nombreCompleto"] = trimmedName.Length > JsonElementHelper.MaxTextFieldLength
+                ? trimmedName[..JsonElementHelper.MaxTextFieldLength].TrimEnd()
+                : trimmedName;
+        }
+
+        if (BirthDate.HasValue)
+        {
+            fields["fechaNacimiento"] = BirthDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        }
+
+        if (IssueDate.HasValue)
+        {
+            fields["fechaExpedicion"] = IssueDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        }
+
+        if (ExpiryDate.HasValue)
+        {
+            fields["fechaExpiracion"] = ExpiryDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        }
+
+        if (!string.IsNullOrWhiteSpace(Nationality))
+        {
+            fields["nacionalidad"] = Nationality;
+        }
+
+        return fields;
+    }
+}
 
 /// <summary>
 /// Resultado consolidado de la extracción de QR y MRZ en memoria RAM.

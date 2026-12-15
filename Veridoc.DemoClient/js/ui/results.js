@@ -51,8 +51,9 @@
     }
 
     // Muestra el primer mensaje de error debajo de cada campo afectado
-    function applyFieldErrors(errors) {
+    function applyFieldErrors(errors, autoFocusEmpty = false) {
         const seen = new Set();
+        let firstEmptyInvalid = null;
 
         errors.forEach((item) => {
             if (!item.field || seen.has(item.field)) return;
@@ -61,6 +62,7 @@
 
             seen.add(item.field);
             inputEl.classList.add("input-invalid");
+            if (!firstEmptyInvalid && !inputEl.value.trim()) firstEmptyInvalid = inputEl;
 
             const errorEl = document.getElementById(`error_${item.field}`);
             if (errorEl && item.message) {
@@ -68,6 +70,8 @@
                 errorEl.classList.remove("hidden");
             }
         });
+
+        if (autoFocusEmpty && firstEmptyInvalid) firstEmptyInvalid.focus();
     }
 
     function resetPanel() {
@@ -155,6 +159,18 @@
         return "Revisado";
     }
 
+    function formatAutoExtractLabel(forensics) {
+        if (!forensics || !forensics.autoExtracted) return "Ingreso manual";
+        const src = String(forensics.extractionSource || "").toLowerCase();
+        if (src.includes("localpdf")) return "Datos leídos del PDF";
+        if (src.includes("qrmrz") && (src.includes("ocr") || src.includes("tesseract"))) {
+            return "Datos leídos de la cédula (OCR + QR/MRZ)";
+        }
+        if (src.includes("qrmrz")) return "Datos leídos del reverso (QR/MRZ)";
+        if (src.includes("ocr") || src.includes("tesseract")) return "Datos leídos del documento (OCR)";
+        return "Lectura automática";
+    }
+
     function renderForensics(riskLevel, riskScore, forensics, officialDgiUrl) {
         const ui = getDom();
         const score = typeof riskScore === "number" ? Math.max(0, Math.min(100, riskScore)) : 0;
@@ -182,9 +198,7 @@
         }
 
         if (ui.forensicAutoExtract) {
-            ui.forensicAutoExtract.textContent = forensics && forensics.autoExtracted
-                ? "Datos leídos del PDF"
-                : "Ingreso manual";
+            ui.forensicAutoExtract.textContent = formatAutoExtractLabel(forensics);
         }
 
         if (ui.dgiBtn && ui.dgiVerifyRow) {
@@ -263,7 +277,7 @@
                 ui.errorCount.textContent = String(errors.length);
                 ui.errorsSection.classList.remove("hidden");
                 renderFindings(errors, ui.errorsBody);
-                applyFieldErrors(errors);
+                applyFieldErrors(errors, Boolean(data.forensics && data.forensics.autoExtracted));
             }
 
             if (warnings.length > 0) {

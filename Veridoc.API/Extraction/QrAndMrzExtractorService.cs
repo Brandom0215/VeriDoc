@@ -27,6 +27,7 @@ public sealed class QrAndMrzExtractorService : IQrAndMrzExtractorService
     private const long MaxEmbeddedImagePixels = 32_000_000;
 
     private static readonly BarcodeFormat[] QrOnlyFormats = [BarcodeFormat.QR_CODE];
+    private static readonly BarcodeFormat[] IdentityBarcodeFormats = [BarcodeFormat.QR_CODE, BarcodeFormat.PDF_417];
     private readonly ILogger<QrAndMrzExtractorService> _logger;
 
     /// <summary>Inicializa una nueva instancia de <see cref="QrAndMrzExtractorService"/>.</summary>
@@ -76,7 +77,7 @@ public sealed class QrAndMrzExtractorService : IQrAndMrzExtractorService
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            List<string> qrPayloads = await ExtractQrPayloadsFromBufferAsync(buffer, cancellationToken);
+            List<string> qrPayloads = await ExtractQrPayloadsFromBufferAsync(buffer, QrOnlyFormats, cancellationToken);
             foreach (string payload in qrPayloads)
             {
                 sawAnyQrPayload = true;
@@ -141,13 +142,13 @@ public sealed class QrAndMrzExtractorService : IQrAndMrzExtractorService
             mrzData = parsedJsonMrz;
         }
 
-        // 2. Priorizar el reverso (backFile) donde suelen ubicarse el QR y el bloque MRZ
+        // 2. Priorizar el reverso (backFile) donde suelen ubicarse el QR/PDF417 y el bloque MRZ
         ValidatedFileBuffer[] buffers = CollectNonNull(backBuffer, primaryBuffer);
         foreach (ValidatedFileBuffer buffer in buffers)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            List<string> qrPayloads = await ExtractQrPayloadsFromBufferAsync(buffer, cancellationToken);
+            List<string> qrPayloads = await ExtractQrPayloadsFromBufferAsync(buffer, IdentityBarcodeFormats, cancellationToken);
             foreach (string payload in qrPayloads)
             {
                 qrDecoded = true;
@@ -205,18 +206,22 @@ public sealed class QrAndMrzExtractorService : IQrAndMrzExtractorService
 
     private async Task<List<string>> ExtractQrPayloadsFromBufferAsync(
         ValidatedFileBuffer buffer,
+        BarcodeFormat[] formats,
         CancellationToken cancellationToken)
     {
         if (string.Equals(buffer.MimeType, "application/pdf", StringComparison.OrdinalIgnoreCase))
         {
-            return await ExtractQrPayloadsFromPdfAsync(buffer.Bytes, cancellationToken);
+            return await ExtractQrPayloadsFromPdfAsync(buffer.Bytes, formats, cancellationToken);
         }
 
-        string? payload = await TryDecodeQrFromImageBytesAsync(buffer.Bytes, cancellationToken);
+        string? payload = await TryDecodeQrFromImageBytesAsync(buffer.Bytes, formats, cancellationToken);
         return payload is not null ? [payload] : [];
     }
 
-    private async Task<List<string>> ExtractQrPayloadsFromPdfAsync(byte[] pdfBytes, CancellationToken cancellationToken)
+    private async Task<List<string>> ExtractQrPayloadsFromPdfAsync(
+        byte[] pdfBytes,
+        BarcodeFormat[] formats,
+        CancellationToken cancellationToken)
     {
         var payloads = new List<string>();
 
@@ -257,7 +262,7 @@ public sealed class QrAndMrzExtractorService : IQrAndMrzExtractorService
                         continue;
                     }
 
-                    string? decoded = await TryDecodeQrFromImageBytesAsync(imageBytes, cancellationToken);
+                    string? decoded = await TryDecodeQrFromImageBytesAsync(imageBytes, formats, cancellationToken);
                     if (decoded is not null)
                     {
                         payloads.Add(decoded);
@@ -305,7 +310,10 @@ public sealed class QrAndMrzExtractorService : IQrAndMrzExtractorService
         return false;
     }
 
-    private Task<string?> TryDecodeQrFromImageBytesAsync(byte[] imageBytes, CancellationToken cancellationToken)
+    private Task<string?> TryDecodeQrFromImageBytesAsync(
+        byte[] imageBytes,
+        BarcodeFormat[] formats,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -340,14 +348,14 @@ public sealed class QrAndMrzExtractorService : IQrAndMrzExtractorService
             try
             {
                 // Pasada rápida
-                string? fastResult = DecodeWithOptions(working, tryHarder: false, tryInverted: false);
+                string? fastResult = DecodeWithOptions(working, formats, tryHarder: false, tryInverted: false);
                 if (fastResult is not null)
                 {
                     return Task.FromResult<string?>(fastResult);
                 }
 
                 // Segunda pasada más tolerante para fotos inclinadas o con bajo contraste
-                return Task.FromResult(DecodeWithOptions(working, tryHarder: true, tryInverted: true));
+                return Task.FromResult(DecodeWithOptions(working, formats, tryHarder: true, tryInverted: true));
             }
             finally
             {
@@ -361,14 +369,14 @@ public sealed class QrAndMrzExtractorService : IQrAndMrzExtractorService
         }
     }
 
-    private static string? DecodeWithOptions(SKBitmap image, bool tryHarder, bool tryInverted)
+    private static string? DecodeWithOptions(SKBitmap image, BarcodeFormat[] formats, bool tryHarder, bool tryInverted)
     {
         var reader = new BarcodeReader
         {
             AutoRotate = tryHarder,
             Options = new DecodingOptions
             {
-                PossibleFormats = QrOnlyFormats,
+                PossibleFormats = formats,
                 TryHarder = tryHarder,
                 TryInverted = tryInverted
             }
@@ -421,13 +429,7 @@ public sealed class QrAndMrzExtractorService : IQrAndMrzExtractorService
         }
 
         IdentityBackData fromMrz = QrPayloadParser.BuildIdentityFromMrz(mrzData!, "QR+MRZ");
-        return new IdentityBackData(
-            Source: "QR+MRZ",
-            CedulaNormalized: qrIdentity!.CedulaNormalized ?? fromMrz.CedulaNormalized,
-            FullName: qrIdentity.FullName ?? fromMrz.FullName,
-            BirthDate: qrIdentity.BirthDate ?? fromMrz.BirthDate,
-            ExpiryDate: qrIdentity.ExpiryDate ?? fromMrz.ExpiryDate,
-            MrzData: mrzData);
+        return QrPayloadParser.MergeIdentityData(qrIdentity! with { Source = "QR+MRZ", MrzData = mrzData }, fromMrz);
     }
 
     private static ValidatedFileBuffer[] CollectNonNull(ValidatedFileBuffer? first, ValidatedFileBuffer? second)

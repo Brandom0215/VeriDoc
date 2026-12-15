@@ -47,6 +47,7 @@ public static class FeedbackCodes
     public const string DuplicateDocumentDetected = "DUPLICATE_DOCUMENT_DETECTED";
     public const string DuplicateInvoiceComposite = "DUPLICATE_INVOICE_COMPOSITE";
     public const string PdfNoSelectableText = "PDF_NO_SELECTABLE_TEXT";
+    public const string IdentityPartialAutoExtract = "IDENTITY_PARTIAL_AUTOEXTRACT";
     public const string DgiCufeNotFound = "DGI_CUFE_NOT_FOUND";
 
     // Recursos y catálogo
