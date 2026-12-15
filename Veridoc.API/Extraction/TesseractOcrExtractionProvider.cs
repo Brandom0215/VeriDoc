@@ -110,17 +110,23 @@ public sealed class TesseractOcrExtractionProvider : IOcrExtractionProvider, IDi
                 return null;
             }
 
-            _engine ??= new TesseractEngine(_tessDataPath, _language, EngineMode.Default);
+            if (_engine is null)
+            {
+                try
+                {
+                    _engine = new TesseractEngine(_tessDataPath, _language, EngineMode.Default);
+                }
+                catch (Exception ex)
+                {
+                    _unavailable = true;
+                    _logger.LogWarning(ex, "Motor nativo Tesseract no disponible en este entorno; OCR local desactivado con degradación limpia.");
+                    return null;
+                }
+            }
 
             using Pix pix = Pix.LoadFromMemory(preparedPng);
             using Page page = _engine.Process(pix, PageSegMode.Auto);
             return page.GetText();
-        }
-        catch (Exception ex) when (ex is DllNotFoundException or TypeInitializationException or EntryPointNotFoundException)
-        {
-            _unavailable = true;
-            _logger.LogWarning(ex, "Motor nativo Tesseract no disponible en este entorno; OCR local desactivado con degradación limpia.");
-            return null;
         }
         catch (Exception ex)
         {
