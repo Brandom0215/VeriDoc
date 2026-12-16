@@ -135,10 +135,14 @@ public static partial class QrPayloadParser
             return false;
         }
 
-        // 1. Verificar si el QR contiene directamente un bloque MRZ TD1
+        // 1. Verificar si el QR contiene un bloque MRZ TD1 (y fusionar campos extra de cabecera clave=valor si coexisten)
         if (MrzTd1Parser.TryParse(trimmed, out MrzTd1Data? mrzData) && mrzData is not null)
         {
-            data = BuildIdentityFromMrz(mrzData, source: "QR+MRZ");
+            IdentityBackData fromMrz = BuildIdentityFromMrz(mrzData, source: "QR+MRZ");
+            IdentityBackData? kvExtra = trimmed.Contains('=') && TryParseIdentityKeyValue(trimmed, out IdentityBackData? parsedKv)
+                ? parsedKv
+                : null;
+            data = MergeIdentityData(fromMrz, kvExtra);
             return true;
         }
 
@@ -154,7 +158,7 @@ public static partial class QrPayloadParser
             return true;
         }
 
-        // 4. Formato delimitado por pipes '|' (estructura típica de QR de cédula panameña)
+        // 4. Formato delimitado por pipes '|' (estructura típica de QR/PDF417 de cédula panameña)
         if (trimmed.Contains('|') && TryParseIdentityPipeDelimited(trimmed, out data))
         {
             return true;
@@ -164,7 +168,7 @@ public static partial class QrPayloadParser
     }
 
     /// <summary>
-    /// Convierte un resultado <see cref="MrzTd1Data"/> en <see cref="IdentityBackData"/> normalizando la cédula si aplica.
+    /// Convierte un resultado <see cref="MrzTd1Data"/> en <see cref="IdentityBackData"/> normalizando cédula y nacionalidad.
     /// </summary>
     public static IdentityBackData BuildIdentityFromMrz(MrzTd1Data mrz, string source = "MRZ")
     {
@@ -178,7 +182,41 @@ public static partial class QrPayloadParser
             FullName: string.IsNullOrWhiteSpace(mrz.FullName) ? null : mrz.FullName,
             BirthDate: mrz.BirthDate,
             ExpiryDate: mrz.ExpiryDate,
-            MrzData: mrz);
+            MrzData: mrz,
+            Nationality: MapNationality(mrz.Nationality));
+    }
+
+    internal static IdentityBackData MergeIdentityData(IdentityBackData primary, IdentityBackData? secondary) =>
+        secondary is null
+            ? primary
+            : primary with
+            {
+                CedulaNormalized = primary.CedulaNormalized ?? secondary.CedulaNormalized,
+                FullName = !string.IsNullOrWhiteSpace(secondary.FullName) && secondary.FullName.Length >= (primary.FullName?.Length ?? 0)
+                    ? secondary.FullName
+                    : (primary.FullName ?? secondary.FullName),
+                BirthDate = primary.BirthDate ?? secondary.BirthDate,
+                ExpiryDate = primary.ExpiryDate ?? secondary.ExpiryDate,
+                Nationality = primary.Nationality ?? secondary.Nationality,
+                IssueDate = primary.IssueDate ?? secondary.IssueDate
+            };
+
+    internal static string? MapNationality(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        string cleaned = raw.Trim();
+        return cleaned.ToUpperInvariant() switch
+        {
+            "PAN" or "PANAMENA" or "PANAMEÑA" or "PANAMENO" or "PANAMEÑO" or "PANAMA" or "PANAMÁ" => "Panameña",
+            _ when cleaned.Length >= 3 => cleaned.Length > JsonElementHelper.MaxTextFieldLength
+                ? cleaned[..JsonElementHelper.MaxTextFieldLength].TrimEnd()
+                : cleaned,
+            _ => null
+        };
     }
 
     /// <summary>
@@ -312,7 +350,9 @@ public static partial class QrPayloadParser
             }
 
             DateOnly? birthDate = TryParseDateProp(root, "fechaNacimiento", "nacimiento");
+            DateOnly? issueDate = TryParseDateProp(root, "fechaExpedicion", "expedicion", "emision");
             DateOnly? expiryDate = TryParseDateProp(root, "fechaExpiracion", "expiracion");
+            string? nationality = MapNationality(GetStringProp(root, "nacionalidad", "pais"));
             string? normalizedCedula = !string.IsNullOrWhiteSpace(rawCedula)
                 ? PanamanianCedulaNormalizer.Normalize(rawCedula)
                 : null;
@@ -322,7 +362,7 @@ public static partial class QrPayloadParser
                 return false;
             }
 
-            data = new IdentityBackData("QR", normalizedCedula, fullName, birthDate, expiryDate, null);
+            data = new IdentityBackData("QR", normalizedCedula, fullName, birthDate, expiryDate, null, nationality, issueDate);
             return true;
         }
         catch (JsonException)
@@ -371,9 +411,18 @@ public static partial class QrPayloadParser
             ? bDate
             : null;
 
+        DateOnly? issueDate = TryGetFirstParam(map, out string? rawIssue, "fechaExpedicion", "expedicion", "emision", "iss") &&
+                              TryParseFlexibleDate(rawIssue, out DateOnly iDate)
+            ? iDate
+            : null;
+
         DateOnly? expiryDate = TryGetFirstParam(map, out string? rawExp, "fechaExpiracion", "exp", "vence") &&
                                TryParseFlexibleDate(rawExp, out DateOnly eDate)
             ? eDate
+            : null;
+
+        string? nationality = TryGetFirstParam(map, out string? rawNat, "nacionalidad", "pais")
+            ? MapNationality(rawNat)
             : null;
 
         string? normalizedCedula = !string.IsNullOrWhiteSpace(rawCedula)
@@ -385,7 +434,7 @@ public static partial class QrPayloadParser
             return false;
         }
 
-        data = new IdentityBackData("QR", normalizedCedula, fullName, birthDate, expiryDate, null);
+        data = new IdentityBackData("QR", normalizedCedula, fullName, birthDate, expiryDate, null, nationality, issueDate);
         return true;
     }
 
@@ -399,8 +448,9 @@ public static partial class QrPayloadParser
         }
 
         string? cedula = null;
+        string? nationality = null;
         var nameParts = new List<string>(2);
-        var dates = new List<DateOnly>(2);
+        var dates = new List<DateOnly>(3);
 
         foreach (string seg in segments)
         {
@@ -421,13 +471,18 @@ public static partial class QrPayloadParser
                 continue;
             }
 
+            if (seg.Equals("PAN", StringComparison.OrdinalIgnoreCase) ||
+                seg.Equals("PANAMENA", StringComparison.OrdinalIgnoreCase) ||
+                seg.Equals("PANAMEÑA", StringComparison.OrdinalIgnoreCase))
+            {
+                nationality ??= "Panameña";
+                continue;
+            }
+
             // Segmentos puramente textuales (sin dígitos) se acumulan como nombres/apellidos
             if (seg.Length >= 2 && !seg.Any(char.IsDigit) && seg.Any(char.IsLetter) &&
                 !seg.Equals("M", StringComparison.OrdinalIgnoreCase) &&
-                !seg.Equals("F", StringComparison.OrdinalIgnoreCase) &&
-                !seg.Equals("PAN", StringComparison.OrdinalIgnoreCase) &&
-                !seg.Equals("PANAMENA", StringComparison.OrdinalIgnoreCase) &&
-                !seg.Equals("PANAMEÑA", StringComparison.OrdinalIgnoreCase))
+                !seg.Equals("F", StringComparison.OrdinalIgnoreCase))
             {
                 nameParts.Add(seg);
             }
@@ -438,21 +493,17 @@ public static partial class QrPayloadParser
             return false;
         }
 
+        dates.Sort();
         string? fullName = nameParts.Count > 0 ? string.Join(' ', nameParts) : null;
         DateOnly? birthDate = dates.Count >= 1 ? dates[0] : null;
+        DateOnly? issueDate = dates.Count >= 3 ? dates[1] : null;
         DateOnly? expiryDate = dates.Count >= 2 ? dates[^1] : null;
 
-        // Si las dos fechas vienen invertidas, la menor es nacimiento y la mayor es expiración
-        if (birthDate.HasValue && expiryDate.HasValue && birthDate.Value > expiryDate.Value)
-        {
-            (birthDate, expiryDate) = (expiryDate, birthDate);
-        }
-
-        data = new IdentityBackData("QR", cedula, fullName, birthDate, expiryDate, null);
+        data = new IdentityBackData("QR", cedula, fullName, birthDate, expiryDate, null, nationality, issueDate);
         return true;
     }
 
-    private static string? TryNormalizePossibleCedula(string? candidate)
+    internal static string? TryNormalizePossibleCedula(string? candidate)
     {
         if (string.IsNullOrWhiteSpace(candidate))
         {
@@ -539,7 +590,7 @@ public static partial class QrPayloadParser
         return raw is not null && TryParseFlexibleDate(raw, out DateOnly date) ? date : null;
     }
 
-    private static bool TryParseFlexibleDate(string raw, out DateOnly date)
+    internal static bool TryParseFlexibleDate(string raw, out DateOnly date)
     {
         string[] formats = ["yyyy-MM-dd", "yyyyMMdd", "dd/MM/yyyy", "dd-MM-yyyy"];
         return DateOnly.TryParseExact(

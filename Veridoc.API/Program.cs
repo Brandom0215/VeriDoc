@@ -127,7 +127,14 @@ builder.Services.AddSingleton<IDocumentRelevanceInspector, DocumentRelevanceInsp
 builder.Services.AddSingleton<IQrAndMrzExtractorService, QrAndMrzExtractorService>();
 builder.Services.AddSingleton<ICrossCheckService, CrossCheckService>();
 builder.Services.AddSingleton<ILocalPdfTextExtractor, LocalPdfTextExtractor>();
-builder.Services.AddSingleton<IOcrExtractionProvider, NullOcrExtractionProvider>();
+if (builder.Configuration.GetValue("Ocr:Enabled", true))
+{
+    builder.Services.AddSingleton<IOcrExtractionProvider, TesseractOcrExtractionProvider>();
+}
+else
+{
+    builder.Services.AddSingleton<IOcrExtractionProvider, NullOcrExtractionProvider>();
+}
 builder.Services.AddSingleton<IDgiVerificationClient, NullDgiVerificationClient>();
 builder.Services.AddSingleton<IDocumentValidator, CedulaIdentidadValidator>();
 builder.Services.AddSingleton<IDocumentValidator, FacturaComercialValidator>();

@@ -160,7 +160,7 @@ public sealed partial class LocalPdfTextExtractor : ILocalPdfTextExtractor
         }
     }
 
-    private static void ExtractInvoiceFieldsFromText(string text, Dictionary<string, object?> fields)
+    internal static void ExtractInvoiceFieldsFromText(string text, Dictionary<string, object?> fields)
     {
         // 1. Número de factura
         string? numeroFactura = ExtractInvoiceNumber(text);

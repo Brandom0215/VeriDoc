@@ -30,6 +30,48 @@
         dom.tabForm = document.getElementById("tabFormMode");
         dom.tabJson = document.getElementById("tabJsonMode");
         dom.btnValidate = document.getElementById("btnValidate");
+        dom.validationModal = document.getElementById("validationModal");
+        dom.validationModalTitle = document.getElementById("validationModalTitle");
+        dom.validationModalMessage = document.getElementById("validationModalMessage");
+        dom.btnCloseModal = document.getElementById("btnCloseModal");
+    }
+
+    function openNoticeModal(title, message) {
+        dom.validationModalTitle.textContent = title;
+        dom.validationModalMessage.textContent = message;
+        dom.validationModal.classList.remove("hidden");
+        dom.btnCloseModal.focus();
+    }
+
+    function closeNoticeModal() {
+        dom.validationModal.classList.add("hidden");
+    }
+
+    function hasAnyValidationInput() {
+        if (VeriDoc.uploadUi.hasFilesForDoc(state.docType)) return true;
+
+        if (state.editMode === "form") {
+            const fields = VeriDoc.config.DOCUMENT_SCHEMAS[state.docType] || [];
+            return fields.some((field) => {
+                const inputEl = document.getElementById(`field_${field.name}`);
+                return Boolean(inputEl && inputEl.value.trim() !== "");
+            });
+        }
+
+        const raw = dom.rawJsonText.value.trim();
+        if (!raw) return false;
+
+        try {
+            const parsed = JSON.parse(raw);
+            const target = parsed && typeof parsed.document === "object" && parsed.document !== null
+                ? parsed.document
+                : parsed;
+            if (!target || typeof target !== "object") return false;
+            return Object.values(target).some((v) => v !== null && v !== undefined && String(v).trim() !== "");
+        } catch {
+            // Permite probar envíos con JSON malformado en modo Avanzado
+            return true;
+        }
     }
 
     function openSettings() {
@@ -228,6 +270,12 @@
     }
 
     async function sendValidation() {
+        if (!hasAnyValidationInput()) {
+            const msg = VeriDoc.feedbackCatalog.QUICK_MESSAGES;
+            openNoticeModal(msg.emptySubmissionTitle, msg.emptySubmissionMessage);
+            return;
+        }
+
         VeriDoc.resultsUi.clearFieldErrors(dom.dynamicForm);
         VeriDoc.uploadUi.showFileError("");
 
@@ -357,6 +405,15 @@
         document.getElementById("btnBannerRetry").addEventListener("click", checkApiHealth);
         document.getElementById("btnBannerSettings").addEventListener("click", openSettings);
         dom.btnValidate.addEventListener("click", sendValidation);
+        dom.btnCloseModal.addEventListener("click", closeNoticeModal);
+        dom.validationModal.addEventListener("click", (e) => {
+            if (e.target === dom.validationModal) closeNoticeModal();
+        });
+        document.addEventListener("keydown", (e) => {
+            if (e.key === "Escape" && !dom.validationModal.classList.contains("hidden")) {
+                closeNoticeModal();
+            }
+        });
 
         document.getElementById("btnRefreshHistory").addEventListener("click", () => {
             VeriDoc.viewsUi.loadHistory(dom.apiBaseUrl.value, dom.apiKey.value.trim(), {

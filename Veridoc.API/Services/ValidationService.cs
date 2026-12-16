@@ -275,52 +275,32 @@ public class ValidationService : IValidationService
         int riskScore = forensicsResult.RiskScore;
         FingerprintCandidate? businessFingerprint = null;
         Dictionary<string, object?>? extractedDocumentForResponse = null;
+        DocumentExtractionResult? codeExtraction = null;
+        JsonElement? crossCheckDocument = !IsEmptyDocumentObject(parsedDocument) ? parsedDocument : null;
 
-        // Fase 4: Extracción automática en RAM cuando el cliente no envía datos manuales (PDF nativo u OCR)
-        if (!forensicsResult.HasSecurityBlock &&
-            forensicsResult.PrimaryBuffer is not null &&
-            IsEmptyDocumentObject(parsedDocument))
+        // Fase 3 + 4 (orden unificado en RAM): solo si no hubo bloqueo de seguridad (malware o PDF activo)
+        if (!forensicsResult.HasSecurityBlock)
         {
-            if (string.Equals(validator.DocumentType, "factura_comercial", StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(forensicsResult.PrimaryBuffer.MimeType, "application/pdf", StringComparison.OrdinalIgnoreCase))
-            {
-                PdfTextExtractionResult pdfExtraction = _localPdfTextExtractor.ExtractInvoiceFields(forensicsResult.PrimaryBuffer);
-                if (pdfExtraction.Success && pdfExtraction.DocumentElement.HasValue)
-                {
-                    parsedDocument = pdfExtraction.DocumentElement.Value;
-                    hasMissingDocumentNode = false;
-                    extractedDocumentForResponse = pdfExtraction.Fields;
-                    forensicsResult.Report.AutoExtracted = true;
-                    forensicsResult.Report.ExtractionSource = "LocalPdfTextExtractor";
-                }
-                else if (!pdfExtraction.HasSelectableText && !_ocrExtractionProvider.IsConfigured)
-                {
-                    warnings.Add(new ValidationWarningDto
-                    {
-                        Field = "file.text",
-                        Code = FeedbackCodes.PdfNoSelectableText,
-                        Severity = "Info",
-                        Message = "El PDF parece escaneado y no se pudo leer texto automáticamente. Completa los campos manualmente."
-                    });
-                }
-            }
+            codeExtraction = await _qrAndMrzExtractorService.ExtractAsync(
+                validator.DocumentType,
+                forensicsResult.PrimaryBuffer,
+                forensicsResult.BackBuffer,
+                parsedDocument,
+                cancellationToken);
 
-            if (extractedDocumentForResponse is null && _ocrExtractionProvider.IsConfigured)
-            {
-                OcrExtractionResult ocrResult = await _ocrExtractionProvider.ExtractFieldsAsync(
+            warnings.AddRange(codeExtraction.Warnings);
+            forensicsResult.Report.QrDecoded = codeExtraction.QrDecoded;
+            forensicsResult.Report.MrzDecoded = codeExtraction.MrzDecoded;
+
+            (parsedDocument, crossCheckDocument, extractedDocumentForResponse, hasMissingDocumentNode) =
+                await AutoExtractAndMergeDocumentAsync(
                     validator.DocumentType,
-                    forensicsResult.PrimaryBuffer,
+                    parsedDocument,
+                    hasMissingDocumentNode,
+                    forensicsResult,
+                    codeExtraction,
+                    warnings,
                     cancellationToken);
-
-                if (ocrResult.Success && ocrResult.DocumentElement.HasValue)
-                {
-                    parsedDocument = ocrResult.DocumentElement.Value;
-                    hasMissingDocumentNode = false;
-                    extractedDocumentForResponse = ocrResult.Fields;
-                    forensicsResult.Report.AutoExtracted = true;
-                    forensicsResult.Report.ExtractionSource = ocrResult.ProviderName;
-                }
-            }
         }
 
         HashSet<string> disabledRules = await GetDisabledRuleCodesAsync(validator.DocumentType, cancellationToken);
@@ -339,33 +319,21 @@ public class ValidationService : IValidationService
             {
                 Field = "document",
                 Code = FeedbackCodes.RequiredField,
-                Message = "Completa los datos del documento o adjunta un PDF con texto legible."
+                Message = "Completa los datos del documento o adjunta un archivo legible."
             });
         }
 
-        // Fase 3: Decodificación QR/MRZ y cruce anti-alteración solo si no hubo bloqueo de seguridad
-        if (!forensicsResult.HasSecurityBlock)
+        // Cruce anti-alteración (fuentes independientes), relevancia documental y puerto DGI
+        if (!forensicsResult.HasSecurityBlock && codeExtraction is not null)
         {
-            DocumentExtractionResult extraction = await _qrAndMrzExtractorService.ExtractAsync(
-                validator.DocumentType,
-                forensicsResult.PrimaryBuffer,
-                forensicsResult.BackBuffer,
-                parsedDocument,
-                cancellationToken);
-
-            warnings.AddRange(extraction.Warnings);
-
             CrossCheckOutcome crossCheck = _crossCheckService.Evaluate(
                 validator.DocumentType,
-                parsedDocument,
-                extraction);
+                crossCheckDocument,
+                codeExtraction);
 
             errors.AddRange(crossCheck.Errors.Where(e => !disabledRules.Contains(e.Code)));
             warnings.AddRange(crossCheck.Warnings);
             riskScore = Math.Clamp(riskScore + crossCheck.RiskScoreIncrement, 0, 100);
-
-            forensicsResult.Report.QrDecoded = extraction.QrDecoded;
-            forensicsResult.Report.MrzDecoded = extraction.MrzDecoded;
             forensicsResult.Report.CrossCheckMatched = crossCheck.CrossCheckMatched;
 
             // Verificación de relevancia documental: rechaza fotos o PDFs ajenos a cédulas/facturas
@@ -375,7 +343,7 @@ public class ValidationService : IValidationService
                     validator.DocumentType,
                     forensicsResult.PrimaryBuffer,
                     forensicsResult.BackBuffer,
-                    extraction,
+                    codeExtraction,
                     forensicsResult.Report.AutoExtracted);
 
                 errors.AddRange(relevance.Errors);
@@ -1168,6 +1136,159 @@ public class ValidationService : IValidationService
                 throw;
             }
         }
+    }
+
+    private async Task<(JsonElement? ParsedDocument, JsonElement? CrossCheckDocument, Dictionary<string, object?>? ExtractedFields, bool HasMissingDocumentNode)>
+        AutoExtractAndMergeDocumentAsync(
+            string documentType,
+            JsonElement? parsedDocument,
+            bool hasMissingDocumentNode,
+            FileForensicsAnalysisResult forensicsResult,
+            DocumentExtractionResult codeExtraction,
+            List<ValidationWarningDto> warnings,
+            CancellationToken cancellationToken)
+    {
+        bool isEmptyManual = IsEmptyDocumentObject(parsedDocument);
+        JsonElement? crossCheckDoc = isEmptyManual ? null : parsedDocument;
+
+        if (forensicsResult.PrimaryBuffer is null)
+        {
+            return (parsedDocument, crossCheckDoc, null, hasMissingDocumentNode);
+        }
+
+        bool isInvoice = string.Equals(documentType, "factura_comercial", StringComparison.OrdinalIgnoreCase);
+        bool isCedula = string.Equals(documentType, "cedula_identidad", StringComparison.OrdinalIgnoreCase);
+
+        // 1. Factura PDF nativa (solo si el formulario llegó vacío)
+        if (isInvoice && isEmptyManual &&
+            string.Equals(forensicsResult.PrimaryBuffer.MimeType, "application/pdf", StringComparison.OrdinalIgnoreCase))
+        {
+            PdfTextExtractionResult pdfExtraction = _localPdfTextExtractor.ExtractInvoiceFields(forensicsResult.PrimaryBuffer);
+            if (pdfExtraction.Success && pdfExtraction.DocumentElement.HasValue)
+            {
+                forensicsResult.Report.AutoExtracted = true;
+                forensicsResult.Report.ExtractionSource = "LocalPdfTextExtractor";
+                return (pdfExtraction.DocumentElement.Value, pdfExtraction.DocumentElement.Value, pdfExtraction.Fields, false);
+            }
+
+            if (!pdfExtraction.HasSelectableText && !_ocrExtractionProvider.IsConfigured)
+            {
+                warnings.Add(new ValidationWarningDto
+                {
+                    Field = "file.text",
+                    Code = FeedbackCodes.PdfNoSelectableText,
+                    Severity = "Info",
+                    Message = "El PDF parece escaneado y no se pudo leer texto automáticamente. Completa los campos manualmente."
+                });
+            }
+        }
+
+        Dictionary<string, object?> merged = ExtractNonEmptyFields(parsedDocument);
+        bool needsCedulaFields = isCedula && (isEmptyManual || merged.Count < 6);
+        bool shouldRunOcr = _ocrExtractionProvider.IsConfigured && (isEmptyManual || needsCedulaFields);
+        bool ocrAddedAny = false;
+        string? ocrProviderName = null;
+
+        // 2. OCR en RAM sobre el archivo principal (anverso de cédula o imagen de factura)
+        if (shouldRunOcr)
+        {
+            OcrExtractionResult ocrResult = await _ocrExtractionProvider.ExtractFieldsAsync(
+                documentType,
+                forensicsResult.PrimaryBuffer,
+                cancellationToken);
+
+            if (ocrResult.Success && ocrResult.Fields.Count > 0)
+            {
+                ocrAddedAny = MergeMissingFields(merged, ocrResult.Fields);
+                if (ocrAddedAny)
+                {
+                    ocrProviderName = ocrResult.ProviderName;
+                    crossCheckDoc = JsonSerializer.SerializeToElement(merged);
+                }
+            }
+        }
+
+        // 3. Respaldo determinista desde QR/PDF417/MRZ del reverso de cédula (sin contaminar crossCheckDoc)
+        bool backAddedAny = false;
+        if (isCedula && codeExtraction.IdentityBack is not null && (isEmptyManual || merged.Count < 6))
+        {
+            backAddedAny = MergeMissingFields(merged, codeExtraction.IdentityBack.ToDocumentFields());
+        }
+
+        if (!ocrAddedAny && !backAddedAny)
+        {
+            return (parsedDocument, crossCheckDoc, null, hasMissingDocumentNode);
+        }
+
+        forensicsResult.Report.AutoExtracted = true;
+        forensicsResult.Report.ExtractionSource = (ocrAddedAny, backAddedAny) switch
+        {
+            (true, true) => $"{ocrProviderName}+QrMrzBack",
+            (true, false) => ocrProviderName,
+            _ => "QrMrzBackExtractor"
+        };
+
+        if (isCedula && !merged.ContainsKey("fechaExpedicion"))
+        {
+            warnings.Add(new ValidationWarningDto
+            {
+                Field = "fechaExpedicion",
+                Code = FeedbackCodes.IdentityPartialAutoExtract,
+                Severity = "Info",
+                Message = "Se autocompletaron los datos disponibles del documento; completa manualmente la fecha de expedición."
+            });
+        }
+
+        JsonElement mergedElement = JsonSerializer.SerializeToElement(merged);
+        return (mergedElement, crossCheckDoc, merged, false);
+    }
+
+    private static Dictionary<string, object?> ExtractNonEmptyFields(JsonElement? element)
+    {
+        var result = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        if (!element.HasValue || element.Value.ValueKind != JsonValueKind.Object)
+        {
+            return result;
+        }
+
+        foreach (JsonProperty prop in element.Value.EnumerateObject())
+        {
+            object? val = prop.Value.ValueKind switch
+            {
+                JsonValueKind.String when !string.IsNullOrWhiteSpace(prop.Value.GetString()) => prop.Value.GetString()!.Trim(),
+                JsonValueKind.Number when prop.Value.TryGetDecimal(out decimal dec) => dec,
+                JsonValueKind.True => true,
+                JsonValueKind.False => false,
+                _ => null
+            };
+
+            if (val is not null)
+            {
+                result[prop.Name] = val;
+            }
+        }
+
+        return result;
+    }
+
+    private static bool MergeMissingFields(Dictionary<string, object?> target, Dictionary<string, object?> source)
+    {
+        bool addedAny = false;
+        foreach (KeyValuePair<string, object?> kv in source)
+        {
+            if (kv.Value is null || (kv.Value is string s && string.IsNullOrWhiteSpace(s)))
+            {
+                continue;
+            }
+
+            if (!target.ContainsKey(kv.Key))
+            {
+                target[kv.Key] = kv.Value;
+                addedAny = true;
+            }
+        }
+
+        return addedAny;
     }
 
     private static bool IsEmptyDocumentObject(JsonElement? element)

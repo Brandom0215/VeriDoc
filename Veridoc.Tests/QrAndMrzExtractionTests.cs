@@ -23,7 +23,7 @@ namespace Veridoc.Tests;
 /// </summary>
 public class QrAndMrzExtractionTests
 {
-    private static ValidationsController CreateController()
+    private static ValidationsController CreateController(IOcrExtractionProvider? ocrProvider = null)
     {
         var store = new InMemoryFingerprintStore();
         var config = new ConfigurationBuilder()
@@ -59,7 +59,8 @@ public class QrAndMrzExtractionTests
             fingerprintStore: store,
             fileForensicsService: forensicsService,
             qrAndMrzExtractorService: extractorService,
-            crossCheckService: crossCheckService);
+            crossCheckService: crossCheckService,
+            ocrExtractionProvider: ocrProvider);
 
         return new ValidationsController(validationService)
         {
@@ -638,5 +639,228 @@ public class QrAndMrzExtractionTests
 
         Assert.False(parsed);
         Assert.Null(data);
+    }
+
+    private sealed class StubCedulaOcrProvider(Dictionary<string, object?> fields) : IOcrExtractionProvider
+    {
+        public bool IsConfigured => true;
+        public string ProviderName => "StubCedulaOcr";
+
+        public Task<OcrExtractionResult> ExtractFieldsAsync(
+            string documentType,
+            ValidatedFileBuffer fileBuffer,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new OcrExtractionResult
+            {
+                Success = true,
+                ProviderName = ProviderName,
+                Fields = fields,
+                DocumentElement = JsonSerializer.SerializeToElement(fields)
+            });
+    }
+
+    /// <summary>Verifica que CedulaTextParser lea diseños en dos columnas y fechas con mes abreviado en español.</summary>
+    [Fact]
+    public void CedulaTextParser_ParsesTwoColumnFrontLayoutAndSpanishDates()
+    {
+        const string sampleText = """
+            NUMERO DE CEDULA:
+            08-0888-08888
+            NOMBRE COMPLETO:
+            JUAN CARLOS PEREZ GOMEZ
+            FECHA DE NACIMIENTO: NACIONALIDAD:
+            15-MAY-1995 PANAMENA
+            FECHA DE EXPEDICION: FECHA DE EXPIRACION:
+            2022-06-01 2032-06-01
+            """;
+
+        Dictionary<string, object?> parsed = CedulaTextParser.ParseFrontText(sampleText);
+
+        Assert.Equal("8-888-8888", parsed["numeroCedula"]);
+        Assert.Equal("JUAN CARLOS PEREZ GOMEZ", parsed["nombreCompleto"]);
+        Assert.Equal("1995-05-15", parsed["fechaNacimiento"]);
+        Assert.Equal("2022-06-01", parsed["fechaExpedicion"]);
+        Assert.Equal("2032-06-01", parsed["fechaExpiracion"]);
+        Assert.Equal("Panameña", parsed["nacionalidad"]);
+    }
+
+    /// <summary>Verifica auto-extracción parcial desde reverso QR+MRZ sin generar falso positivo de cruce.</summary>
+    [Fact]
+    public async Task CedulaAutoExtract_EmptyFormWithQrBackExtractsAvailableFieldsWithoutFalseCrossCheck()
+    {
+        ValidationsController controller = CreateController();
+        string validMrz = BuildValidTd1Mrz("8<123<456", "950515", "320601", "PEREZ GOMEZ", "JUAN CARLOS");
+        string combinedQr = $"CEDULA=8-123-456;NOMBRE=JUAN CARLOS PEREZ GOMEZ;NAC=1995-05-15;EXP=2032-06-01\n{validMrz}";
+
+        IActionResult result = await controller.ValidateDocumentWithFile(
+            new ValidationWithFileRequestDto
+            {
+                DocumentType = "cedula_identidad",
+                DocumentJson = """{"documentType":"cedula_identidad","document":{"numeroCedula":"","nombreCompleto":""}}""",
+                File = CreateFormFile(BuildPatternJpeg(6), "frente.jpg", "image/jpeg"),
+                BackFile = CreateFormFile(RenderQrPng(combinedQr), "reverso.png", "image/png")
+            },
+            CancellationToken.None);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var dto = Assert.IsType<ValidationResponseDto>(ok.Value);
+        Assert.False(dto.IsValid);
+        Assert.True(dto.Forensics!.AutoExtracted);
+        Assert.Equal("QrMrzBackExtractor", dto.Forensics.ExtractionSource);
+        Assert.Null(dto.Forensics.CrossCheckMatched);
+        Assert.NotNull(dto.ExtractedDocument);
+        Assert.Equal("8-123-456", dto.ExtractedDocument["numeroCedula"]);
+        Assert.Equal("Panameña", dto.ExtractedDocument["nacionalidad"]);
+        Assert.Single(dto.Errors);
+        Assert.Equal("fechaExpedicion", dto.Errors[0].Field);
+        Assert.Contains(dto.Warnings, w => w.Code == "IDENTITY_PARTIAL_AUTOEXTRACT");
+    }
+
+    /// <summary>Verifica lectura automática del anverso vía OCR y cruce real exitoso contra el reverso QR/MRZ.</summary>
+    [Fact]
+    public async Task CedulaAutoExtract_FrontOcrAndBackQrPassCrossCheckWithoutManualJson()
+    {
+        var ocrFrontFields = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["numeroCedula"] = "8-123-456",
+            ["nombreCompleto"] = "JUAN CARLOS PEREZ GOMEZ",
+            ["fechaNacimiento"] = "1995-05-15",
+            ["fechaExpedicion"] = "2022-06-01",
+            ["fechaExpiracion"] = "2032-06-01",
+            ["nacionalidad"] = "Panameña"
+        };
+
+        ValidationsController controller = CreateController(new StubCedulaOcrProvider(ocrFrontFields));
+        string validMrz = BuildValidTd1Mrz("8<123<456", "950515", "320601", "PEREZ GOMEZ", "JUAN CARLOS");
+
+        IActionResult result = await controller.ValidateDocumentWithFile(
+            new ValidationWithFileRequestDto
+            {
+                DocumentType = "cedula_identidad",
+                DocumentJson = null,
+                File = CreateFormFile(BuildPatternJpeg(7), "frente.jpg", "image/jpeg"),
+                BackFile = CreateFormFile(RenderQrPng(validMrz), "reverso.png", "image/png")
+            },
+            CancellationToken.None);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var dto = Assert.IsType<ValidationResponseDto>(ok.Value);
+        Assert.True(dto.IsValid);
+        Assert.Equal("Low", dto.RiskLevel);
+        Assert.True(dto.Forensics!.AutoExtracted);
+        Assert.True(dto.Forensics.QrDecoded);
+        Assert.True(dto.Forensics.MrzDecoded);
+        Assert.True(dto.Forensics.CrossCheckMatched);
+        Assert.Equal("2022-06-01", dto.ExtractedDocument!["fechaExpedicion"]);
+    }
+
+    /// <summary>Verifica detección antifraude cuando el anverso leído por OCR contradice el reverso QR/MRZ.</summary>
+    [Fact]
+    public async Task CedulaAutoExtract_TamperedFrontOcrVsBackQrDetectsMismatch()
+    {
+        var tamperedFrontFields = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["numeroCedula"] = "8-999-999",
+            ["nombreCompleto"] = "PEDRO ANTONIO MARTINEZ",
+            ["fechaNacimiento"] = "1995-05-15",
+            ["fechaExpedicion"] = "2022-06-01",
+            ["fechaExpiracion"] = "2032-06-01",
+            ["nacionalidad"] = "Panameña"
+        };
+
+        ValidationsController controller = CreateController(new StubCedulaOcrProvider(tamperedFrontFields));
+        string validMrz = BuildValidTd1Mrz("8<123<456", "950515", "320601", "PEREZ GOMEZ", "JUAN CARLOS");
+
+        IActionResult result = await controller.ValidateDocumentWithFile(
+            new ValidationWithFileRequestDto
+            {
+                DocumentType = "cedula_identidad",
+                DocumentJson = null,
+                File = CreateFormFile(BuildPatternJpeg(8), "frente_alterado.jpg", "image/jpeg"),
+                BackFile = CreateFormFile(RenderQrPng(validMrz), "reverso.png", "image/png")
+            },
+            CancellationToken.None);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var dto = Assert.IsType<ValidationResponseDto>(ok.Value);
+        Assert.False(dto.IsValid);
+        Assert.Equal("High", dto.RiskLevel);
+        Assert.False(dto.Forensics!.CrossCheckMatched);
+        Assert.Contains(dto.Errors, e => e.Code == "IDENTITY_CROSSCHECK_MISMATCH" && e.Field == "numeroCedula");
+        Assert.Contains(dto.Errors, e => e.Code == "IDENTITY_CROSSCHECK_MISMATCH" && e.Field == "nombreCompleto");
+    }
+
+    /// <summary>Verifica integración real con TesseractOcrExtractionProvider en RAM o degradación limpia si falta librería nativa.</summary>
+    [Fact]
+    public async Task CedulaAutoExtract_RealTesseractProviderReadsSyntheticFrontOrDegradesCleanly()
+    {
+        using var ocrProvider = new TesseractOcrExtractionProvider(NullLogger<TesseractOcrExtractionProvider>.Instance);
+        ValidationsController controller = CreateController(ocrProvider);
+        string validMrz = BuildValidTd1Mrz("8<777<888", "950515", "320601", "PEREZ GOMEZ", "JUAN CARLOS");
+
+        byte[] syntheticFront = RenderSyntheticCedulaFrontPng(
+            "8-777-888", "JUAN CARLOS PEREZ GOMEZ", "1995-05-15", "2022-06-01", "2032-06-01", "PANAMENA");
+
+        IActionResult result = await controller.ValidateDocumentWithFile(
+            new ValidationWithFileRequestDto
+            {
+                DocumentType = "cedula_identidad",
+                DocumentJson = null,
+                File = CreateFormFile(syntheticFront, "cedula_frente.png", "image/png"),
+                BackFile = CreateFormFile(RenderQrPng(validMrz), "cedula_reverso.png", "image/png")
+            },
+            CancellationToken.None);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var dto = Assert.IsType<ValidationResponseDto>(ok.Value);
+        Assert.True(dto.Forensics!.AutoExtracted);
+        Assert.NotNull(dto.ExtractedDocument);
+        Assert.Equal("8-777-888", dto.ExtractedDocument["numeroCedula"]);
+
+        // En Windows (con librerías nativas Tesseract y fuentes del sistema), valida los 6 campos y cruce real;
+        // en Linux sin librería nativa libtesseract, verifica degradación limpia usando QR/MRZ del reverso.
+        if (OperatingSystem.IsWindows() && ocrProvider.IsConfigured)
+        {
+            Assert.True(dto.IsValid);
+            Assert.True(dto.Forensics.CrossCheckMatched);
+            Assert.Equal("2022-06-01", dto.ExtractedDocument["fechaExpedicion"]);
+        }
+        else if (!ocrProvider.IsConfigured)
+        {
+            Assert.Equal("QrMrzBackExtractor", dto.Forensics.ExtractionSource);
+            Assert.Contains(dto.Warnings, w => w.Code == "IDENTITY_PARTIAL_AUTOEXTRACT");
+        }
+    }
+
+    private static byte[] RenderSyntheticCedulaFrontPng(
+        string cedula, string name, string birth, string issue, string expiry, string nationality)
+    {
+        using var surface = SKSurface.Create(new SKImageInfo(900, 540, SKColorType.Bgra8888, SKAlphaType.Opaque));
+        SKCanvas canvas = surface.Canvas;
+        canvas.Clear(SKColors.White);
+
+        if (SKTypeface.Default is SKTypeface typeface)
+        {
+            using var labelFont = new SKFont(typeface, 20);
+            using var valueFont = new SKFont(typeface, 28);
+            using var paint = new SKPaint { Color = SKColors.Black, IsAntialias = true };
+
+            canvas.DrawText("NUMERO DE CEDULA:", 60, 80, SKTextAlign.Left, labelFont, paint);
+            canvas.DrawText(cedula, 60, 120, SKTextAlign.Left, valueFont, paint);
+            canvas.DrawText("NOMBRE COMPLETO:", 60, 190, SKTextAlign.Left, labelFont, paint);
+            canvas.DrawText(name, 60, 230, SKTextAlign.Left, valueFont, paint);
+            canvas.DrawText("FECHA DE NACIMIENTO:", 60, 310, SKTextAlign.Left, labelFont, paint);
+            canvas.DrawText("NACIONALIDAD:", 480, 310, SKTextAlign.Left, labelFont, paint);
+            canvas.DrawText(birth, 60, 350, SKTextAlign.Left, valueFont, paint);
+            canvas.DrawText(nationality, 480, 350, SKTextAlign.Left, valueFont, paint);
+            canvas.DrawText("FECHA DE EXPEDICION:", 60, 430, SKTextAlign.Left, labelFont, paint);
+            canvas.DrawText("FECHA DE EXPIRACION:", 480, 430, SKTextAlign.Left, labelFont, paint);
+            canvas.DrawText(issue, 60, 470, SKTextAlign.Left, valueFont, paint);
+            canvas.DrawText(expiry, 480, 470, SKTextAlign.Left, valueFont, paint);
+        }
+
+        using SKImage image = surface.Snapshot();
+        using SKData data = image.Encode(SKEncodedImageFormat.Png, 100);
+        return data.ToArray();
     }
 }
